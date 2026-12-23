@@ -1,15 +1,34 @@
 # 温故 WenGu
 
+[![CI](https://github.com/KlldYKG/wengu/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KlldYKG/wengu/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
+
 > 本地优先的错题循环复习与纸质组卷工具：**扫描录入 → 人工校对 → 间隔重复调度 → 每周 A4 复习卷 → 学情报告**。教师用一台电脑和一台打印机即可跑通闭环，学生全程纸质作答、不需要手机；全部数据保存在本机 SQLite，零网络外发。
 
 本项目是《开源项目设计：温故（WenGu）—— 本地优先的错题循环复习与纸质组卷工具》五人团队方案的**可运行实现（v0.1.0）**，不是概念原型：核心流水线、数据模型、调度引擎、PDF 排版、学情报告、本地 Web 校对台、命令行入口、示例数据与自动化测试均已落地。
 
+**仓库**：<https://github.com/KlldYKG/wengu> · **更新日志**：[CHANGELOG.md](CHANGELOG.md)
+
 ![本地校对台](docs/images/web_review.png)
+
+| 共性错题复习卷（A4） | 班级学情报告（1 页） |
+|---|---|
+| ![共性错题复习卷第一页](docs/images/paper_common_p1.png) | ![班级学情报告](docs/images/report_class.png) |
+
+## 文档导航
+
+- [教师手册](docs/教师手册.md)：零技术术语的图文操作步骤、界面说明与常见问题
+- [架构与契约](docs/架构与契约.md)：模块依赖、三大契约、数据流与失败语义
+- [数据模型](docs/数据模型.md)：12 张表字段说明、不变量与统计口径
+- [调度引擎的教育学依据](docs/调度引擎的教育学依据.md)：间隔重复、SM-2 原始算法与教学化改造参数
+- [验收与验证记录](docs/验收与验证记录.md)：验收标准 ↔ 证据、测试与指标实测、审查与改进记录
+- [更新日志](CHANGELOG.md)：版本变更与已知限制
 
 ## 当前状态（2026-12-23）
 
 - 可运行：`python -m wengu demo` 一条命令跑通“扫描 → 切题 → 校对 → 组卷 → 报告”并生成 6 份 PDF 与指标文件（见 `output/demo/`）。
-- 测试：**74 项 pytest 全部通过**（约 35~37 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、CLI 端到端；`ruff` 零告警。
+- 测试：**74 项 pytest 全部通过**（约 35~37 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、CLI 端到端；`ruff` 零告警；GitHub Actions CI 在 `windows-latest` × Python 3.10 / 3.13 上自动执行 lint、全量测试与 `demo` 冒烟。
 - 已交付示例产物：`output/demo/DEMO_SUMMARY.md`、`output/demo/papers/*.pdf`、`output/demo/reports/report_class1_2026-12-25.pdf`（1 页）。
 - 诚实声明：本机没有安装 Tesseract 与 PaddleOCR，因此**真实 OCR 精度未实测**；演示与测试中的识别率 100% 来自 `sidecar` 替身引擎（读取语料库自带的模拟初稿，仅验证切题与链路）。安装真实引擎后运行 `python -m wengu eval-corpora --ocr tesseract` 即可实测真实指标。
 
@@ -132,7 +151,8 @@ python -m wengu report class --class-id 1 --date 2026-12-25
 
 ```
 wengu/
-├── pyproject.toml / requirements.txt / LICENSE / README.md
+├── pyproject.toml / requirements.txt / LICENSE / README.md / CHANGELOG.md
+├── .github/workflows/ci.yml             GitHub Actions：ruff + 74 项 pytest + demo 冒烟
 ├── run_demo.bat / start_wengu.bat       Windows 双击入口
 ├── wengu/
 │   ├── __main__.py / cli.py             统一入口（python -m wengu）
