@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wengu"
+version = "0.1.0"
+description = "温故 WenGu — 本地优先的错题循环复习与纸质组卷工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "WenGu Contributors" }]
+keywords = ["education", "spaced-repetition", "sm-2", "ocr", "pdf", "local-first"]
+dependencies = [
+    "reportlab>=4.0",
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+ocr-tesseract = ["pytesseract>=0.3.10"]
+ocr-paddle = ["paddleocr>=2.7"]
+dev = ["pytest>=8.0", "pypdfium2>=4.0", "ruff>=0.5"]
+
+[project.scripts]
+wengu = "wengu.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["wengu*"]
+
+[tool.setuptools.package-data]
+wengu = ["schema.sql", "web/static/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E4", "E7", "E9", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

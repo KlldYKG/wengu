@@ -1,0 +1,102 @@
+{
+  "page": "sample_english_01.png",
+  "subject": "英语",
+  "copyright": "全部题目由温故项目自编，仅用于切题与 OCR 评估，不来自任何商业试卷或教材。",
+  "render_width": 900,
+  "render_height": 1273,
+  "render_rotation_deg": 0.9,
+  "expected_correction_deg": -0.9,
+  "page_ocr_text": "1. 用所给词的适当形式填空：She ______ (go) to school by bike every day.\n2. 用所给词的适当形式填空：There are two ______ (box) on the desk.\n3. 单项选择：My brother ______ his homework at home every evening. A. do  B. does  C. doing  D. did\n4. 翻译句子：我们每天七点上学。\n5. 改错：He don't like apples. 请写出修改后的句子。",
+  "expected_questions": [
+    {
+      "no": "1",
+      "bbox": [
+        80,
+        112,
+        816,
+        210
+      ],
+      "text": "1. 用所给词的适当形式填空：She ______ (go) to school by bike every day.",
+      "wrapped_lines": [
+        "1. 用所给词的适当形式填空：She ______ (go) to",
+        "school by bike every day."
+      ],
+      "answer": "goes",
+      "knowledge_point": "英语/语法/一般现在时",
+      "cause": "knowledge_gap",
+      "difficulty": 2
+    },
+    {
+      "no": "2",
+      "bbox": [
+        80,
+        290,
+        736,
+        388
+      ],
+      "text": "2. 用所给词的适当形式填空：There are two ______ (box) on the desk.",
+      "wrapped_lines": [
+        "2. 用所给词的适当形式填空：There are two",
+        "______ (box) on the desk."
+      ],
+      "answer": "boxes",
+      "knowledge_point": "英语/语法/名词单复数",
+      "cause": "knowledge_gap",
+      "difficulty": 2
+    },
+    {
+      "no": "3",
+      "bbox": [
+        80,
+        468,
+        784,
+        618
+      ],
+      "text": "3. 单项选择：My brother ______ his homework at home every evening. A. do  B. does  C. doing  D. did",
+      "wrapped_lines": [
+        "3. 单项选择：My brother ______ his homework",
+        "at home every evening. A. do  B. does  C.",
+        "doing  D. did"
+      ],
+      "answer": "B",
+      "knowledge_point": "英语/语法/一般现在时",
+      "cause": "misread",
+      "difficulty": 2
+    },
+    {
+      "no": "4",
+      "bbox": [
+        80,
+        698,
+        592,
+        743
+      ],
+      "text": "4. 翻译句子：我们每天七点上学。",
+      "wrapped_lines": [
+        "4. 翻译句子：我们每天七点上学。"
+      ],
+      "answer": "We go to school at seven every day.",
+      "knowledge_point": "英语/写作/句子翻译",
+      "cause": "expression",
+      "difficulty": 3
+    },
+    {
+      "no": "5",
+      "bbox": [
+        80,
+        824,
+        816,
+        921
+      ],
+      "text": "5. 改错：He don't like apples. 请写出修改后的句子。",
+      "wrapped_lines": [
+        "5. 改错：He don't like apples. 请写出修改后的",
+        "句子。"
+      ],
+      "answer": "He doesn't like apples.",
+      "knowledge_point": "英语/语法/一般现在时",
+      "cause": "knowledge_gap",
+      "difficulty": 2
+    }
+  ]
+}

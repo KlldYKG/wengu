@@ -1,0 +1,117 @@
+{
+  "page": "sample_math_01.png",
+  "subject": "数学",
+  "copyright": "全部题目由温故项目自编，仅用于切题与 OCR 评估，不来自任何商业试卷或教材。",
+  "render_width": 900,
+  "render_height": 1273,
+  "render_rotation_deg": 1.6,
+  "expected_correction_deg": -1.6,
+  "page_ocr_text": "1. 计算：(-3) + 7 - (-2) = ______。\n2. 某数的 3 倍减去 4 等于 11，设这个数为 x，请列出方程并求解。\n3. 数轴上点 A 表示 -2，点 B 与点 A 相距 5 个单位长度，且点 B 在点 A 的右侧，则点 B 表示的数是 ______。\n4. 解方程：2(x - 1) = x + 3。\n5. 一个角的补角比它的余角大 ______ 度。\n6. 先化简，再求值：3a + 2a - 5，其中 a = 2。",
+  "expected_questions": [
+    {
+      "no": "1",
+      "bbox": [
+        80,
+        112,
+        656,
+        158
+      ],
+      "text": "1. 计算：(-3) + 7 - (-2) = ______。",
+      "wrapped_lines": [
+        "1. 计算：(-3) + 7 - (-2) = ______。"
+      ],
+      "answer": "6",
+      "knowledge_point": "数学/数与代数/有理数运算",
+      "cause": "calculation",
+      "difficulty": 2
+    },
+    {
+      "no": "2",
+      "bbox": [
+        80,
+        238,
+        800,
+        335
+      ],
+      "text": "2. 某数的 3 倍减去 4 等于 11，设这个数为 x，请列出方程并求解。",
+      "wrapped_lines": [
+        "2. 某数的 3 倍减去 4 等于 11，设这个数为 x，",
+        "请列出方程并求解。"
+      ],
+      "answer": "3x - 4 = 11，解得 x = 5。",
+      "knowledge_point": "数学/数与代数/一元一次方程",
+      "cause": "knowledge_gap",
+      "difficulty": 3
+    },
+    {
+      "no": "3",
+      "bbox": [
+        80,
+        416,
+        816,
+        566
+      ],
+      "text": "3. 数轴上点 A 表示 -2，点 B 与点 A 相距 5 个单位长度，且点 B 在点 A 的右侧，则点 B 表示的数是 ______。",
+      "wrapped_lines": [
+        "3. 数轴上点 A 表示 -2，点 B 与点 A 相距 5 个",
+        "单位长度，且点 B 在点 A 的右侧，则点 B 表示的",
+        "数是 ______。"
+      ],
+      "answer": "3",
+      "knowledge_point": "数学/数与代数/绝对值与数轴",
+      "cause": "misread",
+      "difficulty": 3
+    },
+    {
+      "no": "4",
+      "bbox": [
+        80,
+        646,
+        560,
+        691
+      ],
+      "text": "4. 解方程：2(x - 1) = x + 3。",
+      "wrapped_lines": [
+        "4. 解方程：2(x - 1) = x + 3。"
+      ],
+      "answer": "x = 5",
+      "knowledge_point": "数学/数与代数/一元一次方程",
+      "cause": "calculation",
+      "difficulty": 2
+    },
+    {
+      "no": "5",
+      "bbox": [
+        80,
+        772,
+        720,
+        818
+      ],
+      "text": "5. 一个角的补角比它的余角大 ______ 度。",
+      "wrapped_lines": [
+        "5. 一个角的补角比它的余角大 ______ 度。"
+      ],
+      "answer": "90",
+      "knowledge_point": "数学/图形与几何/角的计算",
+      "cause": "knowledge_gap",
+      "difficulty": 2
+    },
+    {
+      "no": "6",
+      "bbox": [
+        80,
+        898,
+        800,
+        943
+      ],
+      "text": "6. 先化简，再求值：3a + 2a - 5，其中 a = 2。",
+      "wrapped_lines": [
+        "6. 先化简，再求值：3a + 2a - 5，其中 a = 2。"
+      ],
+      "answer": "5",
+      "knowledge_point": "数学/数与代数/整式的加减",
+      "cause": "calculation",
+      "difficulty": 2
+    }
+  ]
+}

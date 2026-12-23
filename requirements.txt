@@ -1,0 +1,9 @@
+# 运行所需的两个必需依赖（Python 3.10+）
+reportlab>=4.0
+Pillow>=10.0
+
+# 可选：真实 OCR 引擎适配器（二选一；sidecar 仅用于演示/测试，不需要安装）
+# pytesseract>=0.3.10      # 另需安装系统 Tesseract-OCR 主程序及 chi_sim 中文语言包
+# paddleocr>=2.7           # 首次运行会下载模型；需 numpy
+#
+# 开发/测试依赖：pytest>=8.0, pypdfium2>=4.0, ruff>=0.5（pip install -e ".[dev]"）

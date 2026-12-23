@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>温故 WenGu · 本地校对台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="seal" aria-hidden="true">温</div>
+      <div>
+        <div class="brand-title">温故 <span>WenGu</span></div>
+        <div class="brand-sub">本地校对台 · 学生数据不出本机</div>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip">待校对 <b id="stat-pending">–</b></span>
+      <span class="chip">错题卡片 <b id="stat-cards">–</b></span>
+      <span class="chip chip-local">● 仅本机 127.0.0.1</span>
+    </div>
+  </div>
+
+  <main class="page">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="review" role="tab">① 待校对录入</button>
+      <button class="tab" data-tab="grading" role="tab">② 批量录入对错</button>
+      <div class="tab-hint" id="tab-hint">快捷键：Ctrl + Enter 确认入库，自动跳到下一题</div>
+    </nav>
+
+    <!-- ===================== 校对录入 ===================== -->
+    <section id="panel-review" class="panel active">
+      <div class="review-layout">
+        <aside class="queue-card">
+          <div class="card-head">
+            <h2>待校对队列</h2>
+            <span class="muted" id="queue-count"></span>
+          </div>
+          <div id="draft-list" class="draft-list"></div>
+        </aside>
+
+        <section class="editor-card" id="editor">
+          <div class="empty-state" id="editor-empty">
+            <div class="empty-icon">✓</div>
+            <h3>待校对队列已清空</h3>
+            <p>新扫描的错题经过切题与 OCR 后会出现在这里。教师确认题干、答案与知识点后，卡片进入复习调度。</p>
+          </div>
+
+          <div id="editor-body" hidden>
+            <div class="editor-head">
+              <div>
+                <h2 id="draft-title">第 1 题</h2>
+                <div class="muted" id="draft-meta"></div>
+              </div>
+              <div class="timer" title="从打开本题开始计时">本题用时 <b id="draft-timer">0.0</b> 秒</div>
+            </div>
+
+            <div class="preview-wrap">
+              <img id="draft-image" alt="切题后的题块预览">
+              <div class="preview-caption muted">上方为扫描页自动切出的题块；下方 OCR 初稿请逐字核对（尤其是数字、符号与下划线）。</div>
+            </div>
+
+            <form id="review-form" autocomplete="off">
+              <div class="field">
+                <label for="f-stem">题干 <span class="req">必填</span></label>
+                <textarea id="f-stem" rows="3" placeholder="核对并修正 OCR 初稿..."></textarea>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="f-answer">答案 <span class="req">必填</span></label>
+                  <input id="f-answer" type="text" placeholder="例如：x = 5">
+                </div>
+                <div class="field">
+                  <label for="f-point">知识点</label>
+                  <select id="f-point"></select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label>错因 <span class="req">必填</span></label>
+                <div class="cause-group" id="cause-group"></div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label>归属</label>
+                  <div class="scope-group">
+                    <label class="radio-pill"><input type="radio" name="scope" value="common" checked><span>班级共性错题</span></label>
+                    <label class="radio-pill"><input type="radio" name="scope" value="personal"><span>某个学生的个人错题</span></label>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="f-student">学生（仅“个人错题”需要）</label>
+                  <select id="f-student" disabled></select>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="f-difficulty">难度：<b id="difficulty-value">3</b> / 5</label>
+                  <input id="f-difficulty" type="range" min="1" max="5" step="1" value="3">
+                </div>
+                <div class="field">
+                  <label for="f-analysis">解析（可选）</label>
+                  <input id="f-analysis" type="text" placeholder="给教师看的简要思路，会印在答案页">
+                </div>
+              </div>
+
+              <div class="actions">
+                <button type="submit" class="btn primary" id="btn-confirm">确认入库 <kbd>Ctrl</kbd>+<kbd>Enter</kbd></button>
+                <button type="button" class="btn ghost" id="btn-reject">忽略本题</button>
+                <span class="form-msg" id="form-msg" role="status"></span>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ===================== 批量录入对错 ===================== -->
+    <section id="panel-grading" class="panel">
+      <div class="grading-card">
+        <div class="grading-controls">
+          <div class="control">
+            <label for="g-class">班级</label>
+            <select id="g-class"></select>
+          </div>
+          <div class="control">
+            <label for="g-date">复习日期</label>
+            <input id="g-date" type="date">
+          </div>
+          <div class="control">
+            <label for="g-scope">范围</label>
+            <select id="g-scope">
+              <option value="">全部错题</option>
+              <option value="common">班级共性错题</option>
+              <option value="personal">个人错题</option>
+            </select>
+          </div>
+          <div class="control grow">
+            <span class="muted" id="grading-count"></span>
+          </div>
+        </div>
+
+        <div class="grading-actions">
+          <button class="btn ghost" id="btn-mark-all-correct" type="button">本页全部标为答对</button>
+          <button class="btn ghost" id="btn-clear-marks" type="button">清空标记</button>
+          <span class="spacer"></span>
+          <span class="muted" id="marked-count">已标记 0 条</span>
+          <button class="btn primary" id="btn-submit-grades" type="button" disabled>提交本批对错</button>
+        </div>
+
+        <div id="grade-result" class="result-box" hidden></div>
+
+        <div class="table-wrap">
+          <table class="grade-table">
+            <thead>
+              <tr>
+                <th class="col-id">#</th>
+                <th>题干</th>
+                <th class="col-owner">归属</th>
+                <th class="col-date">下次复习</th>
+                <th class="col-mastery">掌握度</th>
+                <th class="col-mark">本次结果</th>
+              </tr>
+            </thead>
+            <tbody id="grade-tbody"></tbody>
+          </table>
+          <div class="empty-state small" id="grade-empty" hidden>
+            <h3>该范围内还没有错题卡片</h3>
+            <p>请先到“待校对录入”确认扫描草稿，或更换筛选范围。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "note": "sidecar 引擎的模拟 OCR 初稿（按题块顺序），不是真实 OCR 结果",
+  "page": "sample_english_01.png",
+  "regions": [
+    {
+      "index": 0,
+      "text": "1. 用所给词的适当形式填空：She ______ (go) to\nschool by bike every day."
+    },
+    {
+      "index": 1,
+      "text": "2. 用所给词的适当形式填空：There are two\n______ (box) on the desk."
+    },
+    {
+      "index": 2,
+      "text": "3. 单项选择：My brother ______ his homework\nat home every evening. A. do  B. does  C.\ndoing  D. did"
+    },
+    {
+      "index": 3,
+      "text": "4. 翻译句子：我们每天七点上学。"
+    },
+    {
+      "index": 4,
+      "text": "5. 改错：He don't like apples. 请写出修改后的\n句子。"
+    }
+  ]
+}

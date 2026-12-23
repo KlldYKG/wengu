@@ -1,0 +1,74 @@
+{
+  "name": "温故示例标签包（初中）",
+  "version": "1.0",
+  "description": "完全自拟的示例知识点层级，不映射任何教材目录；教师可按需增删或导入自己的标签包。",
+  "causes": [
+    {"value": "knowledge_gap", "label": "知识没掌握", "description": "概念、公式或方法没有理解和记住"},
+    {"value": "misread", "label": "审题失误", "description": "看漏条件、看错问题或没按要求作答"},
+    {"value": "calculation", "label": "计算错误", "description": "思路正确，但运算过程出错"},
+    {"value": "expression", "label": "表达不规范", "description": "会做但书写不完整、步骤或单位不规范"}
+  ],
+  "knowledge": [
+    {
+      "name": "数学",
+      "children": [
+        {
+          "name": "数与代数",
+          "children": [
+            {"name": "有理数运算"},
+            {"name": "绝对值与数轴"},
+            {"name": "一元一次方程"},
+            {"name": "整式的加减"}
+          ]
+        },
+        {
+          "name": "图形与几何",
+          "children": [
+            {"name": "角的计算"},
+            {"name": "平行线的性质"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "语文",
+      "children": [
+        {
+          "name": "古诗文",
+          "children": [
+            {"name": "古诗文默写"},
+            {"name": "文言实词"}
+          ]
+        },
+        {
+          "name": "语言基础",
+          "children": [
+            {"name": "病句修改"},
+            {"name": "句式变换"},
+            {"name": "标点符号"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "英语",
+      "children": [
+        {
+          "name": "语法",
+          "children": [
+            {"name": "一般现在时"},
+            {"name": "名词单复数"},
+            {"name": "一般过去时"}
+          ]
+        },
+        {
+          "name": "写作",
+          "children": [
+            {"name": "句子翻译"},
+            {"name": "书面表达"}
+          ]
+        }
+      ]
+    }
+  ]
+}
