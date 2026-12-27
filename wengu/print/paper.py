@@ -30,6 +30,7 @@ from reportlab.platypus import (
     Spacer,
 )
 
+from .. import __version__
 from ..config import PaperStyle
 from ..models import PaperKind
 from .fonts import register_fonts
@@ -193,7 +194,7 @@ def render_paper_pdf(
         title=plan.title,
         author="温故 WenGu",
         subject="错题复习卷（本地生成）",
-        creator="温故 WenGu 0.1.0",
+        creator=f"温故 WenGu {__version__}",
     )
     frame = Frame(
         margin_lr,

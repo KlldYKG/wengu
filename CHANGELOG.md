@@ -2,7 +2,7 @@
 
 本项目当前处于 `0.x` 开发期，公开接口与行为可能随迭代调整；所有显著变更记录在此文件中。
 
-## [Unreleased]
+## [v0.2.0] - 2026-12-27
 
 ### 新增功能
 
@@ -60,3 +60,4 @@
 - 校对界面一次选择一个主知识点（数据层支持多知识点）。
 
 [v0.1.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.1.0
+[v0.2.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.2.0
