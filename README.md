@@ -28,7 +28,7 @@
 ## 当前状态（2026-12-23）
 
 - 可运行：`python -m wengu demo` 一条命令跑通“扫描 → 切题 → 校对 → 组卷 → 报告”并生成 6 份 PDF 与指标文件（见 `output/demo/`）。
-- 测试：**74 项 pytest 全部通过**（约 35~37 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、CLI 端到端；`ruff` 零告警；GitHub Actions CI 在 `windows-latest` × Python 3.10 / 3.13 上自动执行 lint、全量测试与 `demo` 冒烟。
+- 测试：**83 项 pytest 全部通过**（约 40~45 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、卡片编辑与撤销确认、备份/恢复/导出、CLI 端到端；`ruff` 零告警；GitHub Actions CI 在 `windows-latest` × Python 3.10 / 3.13 上自动执行 lint、全量测试与 `demo` 冒烟。
 - 已交付示例产物：`output/demo/DEMO_SUMMARY.md`、`output/demo/papers/*.pdf`、`output/demo/reports/report_class1_2026-12-25.pdf`（1 页）。
 - 诚实声明：本机没有安装 Tesseract 与 PaddleOCR，因此**真实 OCR 精度未实测**；演示与测试中的识别率 100% 来自 `sidecar` 替身引擎（读取语料库自带的模拟初稿，仅验证切题与链路）。安装真实引擎后运行 `python -m wengu eval-corpora --ocr tesseract` 即可实测真实指标。
 
@@ -127,6 +127,20 @@ python -m wengu queue --class-id 1 --date 2026-12-25
 python -m wengu report class --class-id 1 --date 2026-12-25
 ```
 
+入库后发现录错可以修正，刚确认的可以撤销（恢复为待校对并删除刚创建的卡片）：
+
+```bash
+# 修改卡片内容 / 难度 / 归属（不影响调度状态）；Web 的“编辑”按钮等价
+python -m wengu cards edit --id 12 --stem "修正后的题干" --difficulty 4 --student 1
+# 撤销最近一次确认（或指定草稿：drafts undo 12）
+python -m wengu drafts undo
+# 备份（默认写到 <数据目录>/backups）与恢复（覆盖前自动备份当前数据库）
+python -m wengu backup
+python -m wengu restore wengu_data/backups/wengu_backup_20261227-130000.db --force
+# 导出班级数据（默认 CSV，带 BOM 便于 Excel 直接打开；也可 --format json）
+python -m wengu export --class-id 1 --format csv
+```
+
 ## 命令行速查
 
 | 命令 | 作用 |
@@ -134,12 +148,14 @@ python -m wengu report class --class-id 1 --date 2026-12-25
 | `init [--demo] [--label-pack FILE]` | 初始化数据库与标签包（示例标签包见 `corpora/label_pack.json`，可导入自定义） |
 | `class create/list`、`student add/list` | 班级与学生花名册 |
 | `intake IMAGE... --class-id ID --ocr tesseract\|paddleocr\|sidecar [--no-deskew] [--force]` | 图像矫正 → 切题 → OCR 初稿 → 校对队列（同图同引擎幂等；`--force` 仅允许重跑尚无“已确认”草稿的旧批次） |
-| `drafts list/confirm/reject` | 校对队列的查看、确认入库（支持 `--point 路径`、`--student` 等）、忽略 |
+| `drafts list/confirm/reject/undo` | 校对队列的查看、确认入库（支持 `--point 路径`、`--student` 等）、忽略；`undo [DRAFT_ID]` 撤销已确认草稿（恢复待校对并删除刚创建的卡片，已有复习/组卷/归档时拒绝） |
 | `cards list [--class-id] [--scope common\|personal] [--student-id] [--json]` | 查看错题卡片与调度摘要 |
+| `cards edit --id N [--stem ...] [--answer ...] [--analysis ...] [--cause ...] [--difficulty 1-5] [--point ...] [--clear-points] [--student ID\|--common]` | 修改已入库卡片的内容、知识点或归属（不影响调度状态） |
 | `queue --class-id ID --date YYYY-MM-DD [--common\|--student-id N]` | 到期队列（按优先级确定性排序，已掌握排最后） |
 | `grade --set "1=correct,2=错" --date YYYY-MM-DD` | 批量录入对/错（单事务，任一条非法整批不生效） |
 | `paper common\|personal\|weekly --class-id ID --date YYYY-MM-DD [--size N] [--out DIR]` | 组卷并输出 A4 PDF（`personal` 需 `--student-id`） |
 | `report class --class-id ID --date YYYY-MM-DD [--start DATE] [--out DIR]` | 班级学情报告（一页 PDF + Markdown，不给学生排名） |
+| `backup [--out DIR] [--name FILE]`、`restore FILE [--force]`、`export --class-id ID [--format json\|csv] [--out DIR]` | 一致性备份（备份 API + 完整性校验）/ 恢复（校验备份、覆盖前自动备份当前数据库）/ 导出班级卡片与复习记录 |
 | `web [--port 8765] [--host 127.0.0.1] [--no-browser]` | 本地校对与批量录入 Web 界面（非回环地址默认拒绝绑定） |
 | `eval-corpora [--corpora DIR] [--ocr sidecar\|tesseract\|paddleocr] [--out FILE]` | 语料库切题/识别/矫正指标评估（可接 CI） |
 | `simulate [--weeks 16] [--out FILE]` | 一学期调度仿真，验证三条调度性质 |
@@ -152,11 +168,12 @@ python -m wengu report class --class-id 1 --date 2026-12-25
 ```
 wengu/
 ├── pyproject.toml / requirements.txt / LICENSE / README.md / CHANGELOG.md
-├── .github/workflows/ci.yml             GitHub Actions：ruff + 74 项 pytest + demo 冒烟
+├── .github/workflows/ci.yml             GitHub Actions：ruff + 83 项 pytest + demo 冒烟
 ├── run_demo.bat / start_wengu.bat       Windows 双击入口
 ├── wengu/
 │   ├── __main__.py / cli.py             统一入口（python -m wengu）
 │   ├── config.py / models.py / db.py / schema.sql / demo.py
+│   ├── maintenance.py                   数据库一致性备份/恢复与班级数据 JSON/CSV 导出
 │   ├── pipeline/                        A：图像与 OCR
 │   │   ├── contracts.py                 OCREngine / Segmenter 接口、BBox、OCRResult
 │   │   ├── preprocess.py                Otsu 二值化、行投影方差倾斜矫正（纯 Pillow）
@@ -167,7 +184,7 @@ wengu/
 │   ├── cards/                           B：数据与标签
 │   │   ├── tags.py                      层级知识点树、标签包导入、错因四分法
 │   │   ├── repository.py                班级/学生/卡片/校对队列/试卷记录仓储
-│   │   └── service.py                   confirm_draft / reject_draft 原子服务
+│   │   └── service.py                   confirm_draft / reject_draft / undo_confirm_draft 原子服务
 │   ├── scheduler/                       C：记忆调度
 │   │   ├── sm2.py                       SM-2 教学化改造（纯函数、确定性）
 │   │   ├── service.py                   grade_batch / due_queue / compute_priority
@@ -185,7 +202,7 @@ wengu/
 │   ├── label_pack.json                  示例知识点标签包（25 个节点）
 │   ├── build_corpora.py                 生成 3 页自造扫描件 + 标注 + sidecar 初稿
 │   └── scans/                           900×1273 PNG、*.expected.json、*.ocr.json
-├── tests/                               11 个测试文件、74 项测试（约 2560 行）
+├── tests/                               11 个测试文件、83 项测试（约 3200 行）
 ├── docs/
 │   ├── 架构与契约.md                    模块依赖、三大契约、数据流与失败语义
 │   ├── 数据模型.md                      12 张表、字段说明、统计口径
@@ -202,11 +219,11 @@ wengu/
 **已实现（与原方案第 3 节逐项对应）**
 
 1. **半自动错题录入**：小角度倾斜矫正 → 投影切题 → OCR 引擎插件（Tesseract / PaddleOCR 两个真实适配器 + Sidecar 演示替身）→ 待校对草稿队列 → Web/CLI 人工校对确认；失败整体回滚，切图不残留。
-2. **错题卡片**：题干、答案、解析、知识点（层级树、多对多、主知识点）、错因四分法、难度 1~5、掌握度、班级共性/个人归属、来源草稿追溯。
+2. **错题卡片**：题干、答案、解析、知识点（层级树、多对多、主知识点）、错因四分法、难度 1~5、掌握度、班级共性/个人归属、来源草稿追溯；入库后可编辑内容/知识点/归属（Web 弹层与 `cards edit`，不影响调度状态），刚确认的可撤销（`drafts undo` 或 Web「撤销上次确认」，已有复习记录或已用于组卷时拒绝）。
 3. **间隔重复调度引擎**：SM-2 教学化改造（二分对错映射质量分、1→3 天起步、42 天上限、连续 4 次答对视为已掌握且间隔至少 28 天、连续答错 EF 单调下降）、批量对错录入原子事务、到期队列与优先级、16 周确定性仿真。
 4. **每周组卷打印**：共性卷、个人差异卷、一键 `weekly`；A4 版式、题干自动换行、作答留白随行数增加并封顶、答案另起一页且题号一一对应、中文字体自动探测与回退；已掌握卡每卷最多占 1/5 且不用于凑数。
 5. **极简学情报告**：按主知识点统计错题数/占比/复习错误率/主要错因 + 错因分布 + 教学建议，一页 A4 PDF 与 Markdown，含“未标注知识点”兜底、>12 个知识点自动合并为“其他”，**不含任何学生排名或个人成绩**。
-6. **工程化**：示例标签包、自造扫描语料与标注、指标流水线、测试套件、教师手册、架构契约与数据模型文档、一键演示与双击脚本。
+6. **工程化与数据维护**：示例标签包、自造扫描语料与标注、指标流水线、测试套件、教师手册、架构契约与数据模型文档、一键演示与双击脚本；数据库一致性备份/恢复与班级数据 JSON / CSV（UTF-8 BOM）导出。
 
 **首版明确不做（与原方案一致）**
 
@@ -227,6 +244,8 @@ wengu/
 - **契约先行、引擎可插拔**：`wengu/pipeline/contracts.py`（OCR 插件与切题器接口）、`wengu/schema.sql` + `models.py`（卡片数据 Schema）、`scheduler/service.py`（到期队列 API）构成三大契约；`register_engine()` 可注入自定义 OCR，`intake_scan` 与上层无需改动（测试已覆盖）。
 - **确定性优先**：调度与选卡不读系统时间、不用随机数；所有业务日期（录入/复习/组卷/查看）均由参数传入；相同输入必然得到相同间隔、顺序与仿真摘要。
 - **原子性与数据安全**：`confirm_draft`（建卡 + 更新草稿）、`grade_batch`（50 题批量录入）、`intake_scan` 的 OCR 失败清理均有测试覆盖；`--force` 重跑不会删除已确认草稿及其来源追溯，裁切图使用随机短令牌避免覆盖；`wengu demo` 只清理自己拥有的输出目录。列表/队列/报告接口已消除 N+1 查询（知识卡片、调度状态批量加载，到期筛选与按日过滤下推到 SQL）。
+- **可修正与可回退**：校对入库后可随时编辑题干、答案、解析、错因、难度、知识点与归属（`POST /api/cards/{id}/update` / Web 编辑弹层 / `cards edit`），编辑不改动调度状态；刚确认的草稿可撤销（草稿回到待校对、卡片删除），但卡片已有复习记录、已用于组卷或已归档时拒绝撤销，保护历史与统计口径。
+- **数据可备份、可带走**：`backup` 使用 SQLite 官方 backup API（而非直接复制文件）生成一致性快照并做 `PRAGMA integrity_check`；`restore` 校验备份有效性与必需表结构、覆盖已有数据库前自动再备份一份当前数据；`export` 导出 JSON 或 CSV（带 UTF-8 BOM，Excel 直接打开不乱码），数据不被锁定在本工具内。
 - **语料库驱动质量**：`corpora/` 全部题目自编（规避试卷版权），每页含标注与预期矫正角；`eval-corpora` 输出逐页与汇总 JSON，指标口径与阈值写在 `wengu/pipeline/metrics.py`。
 
 ## 配置与参数
@@ -238,7 +257,7 @@ wengu/
 ## 验证
 
 ```bash
-python -m pytest                    # 74 passed
+python -m pytest                    # 83 passed
 python -m ruff check wengu tests corpora
 python -m wengu demo --out output/demo
 python -m wengu eval-corpora --ocr sidecar --out output/demo/corpora_metrics.json
@@ -247,7 +266,7 @@ python -m wengu simulate --out output/demo/simulation_summary.json
 
 当前实测摘要（详见 `docs/验收与验证记录.md`）：
 
-- **74 项测试全部通过**：SM-2 纯函数、调度服务与原子性、16 周仿真、切题/OCR 插件、录入幂等/失败回滚/强制重跑保护与裁切图清理、指标函数、选卡策略、100 题 PDF 版式（逐字符边界、题号/答案一一对应、答案独立起页）、学情报告一页与无排名、Web API 原子性与安全边界（Host / Content-Type / CSP / 通用 500）、查询次数有界回归、CLI 子命令与真实子进程入口、示例数据、演示目录保护与演示产物。
+- **83 项测试全部通过**：SM-2 纯函数、调度服务与原子性、16 周仿真、切题/OCR 插件、录入幂等/失败回滚/强制重跑保护与裁切图清理、指标函数、选卡策略、100 题 PDF 版式（逐字符边界、题号/答案一一对应、答案独立起页）、学情报告一页与无排名、Web API 原子性与安全边界（Host / Content-Type / CSP / 通用 500）、查询次数有界回归、**卡片编辑与归属校验、撤销确认（禁止撤销有复习/组卷/归档的卡片）及浏览器端恢复流程、一致性备份与恢复（含覆盖前自动备份与非法备份保护）、JSON/CSV 导出（BOM、字段与内容校验）**、CLI 子命令与真实子进程入口、示例数据、演示目录保护与演示产物。
 - **语料库（sidecar）**：3 页 / 16 题块，切题 P=R=F1=1.0，平均 IoU 0.9192，倾斜矫正最大误差 0.15°；OCR 字符准确率 1.0（**模拟初稿，非真实 OCR**）。
 - **学期仿真（16 周 × 5 种答题模式 × 8 卡 = 481 次复习事件）**：间隔全部落在 1~42 天；236 次“连续答错”检查中间隔与 EF 均未放大；已掌握事件间隔均 ≥28 天；始终答对组平均复习 6.0 次/卡，显著少于始终答错组的 16.0 次/卡；摘要 `e34a5c2f613f1a8f…`（可复现）。
 

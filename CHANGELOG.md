@@ -2,6 +2,28 @@
 
 本项目当前处于 `0.x` 开发期，公开接口与行为可能随迭代调整；所有显著变更记录在此文件中。
 
+## [Unreleased]
+
+### 新增功能
+
+- **卡片编辑**：入库后可修改题干、答案、解析、错因、难度、知识点（替换或清空）与归属（班级共性 ↔ 学生，校验学生必须属于同一班级）。入口：`cards edit --id N [...]`、`POST /api/cards/{id}/update`、Web「批量录入对错」表格每行的「编辑」弹层。编辑**不影响调度状态**（下次复习日、掌握度、复习记录均不变）。
+- **撤销确认**：`drafts undo [DRAFT_ID]`、`POST /api/drafts/{id}/undo`、`POST /api/drafts/undo-last`、Web「撤销上次确认」按钮。单事务内把草稿恢复为 `pending` 并删除刚创建的卡片；卡片已有复习记录、已用于组卷或已归档时拒绝撤销（保护历史与统计口径）。`/api/meta` 统计新增 `last_confirmed` 供前端显示按钮可用状态。
+- **数据维护**：
+  - `backup [--out DIR] [--name FILE]`：使用 SQLite 官方 backup API 生成一致性快照，并执行 `PRAGMA integrity_check`；默认输出到 `<home>/backups/wengu_backup_<时间戳>.db`。
+  - `restore FILE [--force]`：校验备份为有效 SQLite、包含必需数据表且完整性通过；目标数据库已有数据时必须 `--force`，覆盖前自动再备份当前数据库到 `<home>/backups/`。
+  - `export --class-id ID [--format json|csv] [--out DIR]`：导出班级信息、学生、错题卡片（含调度状态与知识点）与复习记录；CSV 使用 UTF-8 BOM，Excel 直接打开中文不乱码；默认输出到 `<home>/exports/`。
+
+### 改进
+
+- `Card` 只读模型补充 `source_draft_id` 字段（数据库列原已存在），供撤销确认校验卡片来源。
+- 文档同步更新：README、`docs/教师手册.md`（改错/撤销/备份导出步骤与 Q7/Q8）、`docs/架构与契约.md`（API 表、失败语义、模块图）、`docs/验收与验证记录.md`。
+
+### 验证
+
+- `pytest` 由 74 项增至 **83 项**（较 v0.1.0 新增 9 项），全部通过；`ruff check wengu tests corpora` 零告警。
+- 真实 Chrome 页面走查：编辑弹层保存（卡片 #1 题干/难度更新并与 API 一致）、确认入库后「撤销上次确认」（卡片 28→29→28、待校对 12→11→12）均通过，无浏览器异常。
+- 已知限制不变：真实 Tesseract / PaddleOCR 精度未实测；未提供 exe/离线安装包；批量录入对错提交后的“撤销提交”尚未实现。
+
 ## [v0.1.0] - 2026-12-23
 
 首个可运行版本：依据《开源项目设计：温故（WenGu）—— 本地优先的错题循环复习与纸质组卷工具》，将五人团队方案落地为单机可用的实际项目。
