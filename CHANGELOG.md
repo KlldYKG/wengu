@@ -2,6 +2,19 @@
 
 本项目当前处于 `0.x` 开发期，公开接口与行为可能随迭代调整；所有显著变更记录在此文件中。
 
+## [Unreleased]
+
+### 改进（SQLite 并发与备份自包含）
+
+- 数据库连接默认启用 **WAL（Write-Ahead Logging）+ `busy_timeout=5000`**（外键约束与 `synchronous=FULL` 保持不变）：Web 多标签页同时读/短写时读者不被写事务阻塞，写冲突最多等待 5 秒而非立即报 `database is locked`。
+- `backup` / `restore` 完成写入后将目标数据库规范化为**单文件**（`PRAGMA journal_mode=DELETE`，合并/清理 WAL）：备份产物无 `-wal`/`-shm` 伴随文件，可单独移动或以只读方式打开；空闲数据库保持单文件，下一次 `connect()` 自动重新启用 WAL。备份包含 WAL 中尚未 checkpoint 的已提交数据。
+
+### 测试
+
+- 新增 `tests/test_db.py`（3 项）：连接 PRAGMA（WAL / busy_timeout / 外键 / synchronous）；读者持有快照事务时写者仍可提交；未 checkpoint 的 WAL 提交被备份捕获、备份移动后只读完整可读、从备份恢复覆盖 WAL 数据库后空闲单文件且重连回到 WAL。
+- 调整 `tests/test_web.py` 的通用 500 用例：由删除数据库文件改为删除数据表，避免在 WAL 模式下删除仍被连接使用的数据库文件。
+- 测试总数 93 → **96 项**；README、`docs/架构与契约.md`、`docs/数据模型.md`、`docs/教师手册.md`、`docs/验收与验证记录.md` 同步更新。
+
 ## [v0.2.1] - 2026-12-27
 
 ### 改进与修复（OCR 适配器）
@@ -78,3 +91,4 @@
 [v0.1.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.1.0
 [v0.2.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.2.0
 [v0.2.1]: https://github.com/KlldYKG/wengu/releases/tag/v0.2.1
+[Unreleased]: https://github.com/KlldYKG/wengu/compare/v0.2.1...main
