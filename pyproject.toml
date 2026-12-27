@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wengu"
-version = "0.2.1"
+version = "0.3.0"
 description = "温故 WenGu — 本地优先的错题循环复习与纸质组卷工具"
 readme = "README.md"
 requires-python = ">=3.10"
