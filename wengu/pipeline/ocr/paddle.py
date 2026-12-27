@@ -15,11 +15,21 @@ from PIL import Image
 from ..contracts import OCRContext, OCREngine, OCREngineUnavailable, OCRResult
 
 
+def _to_score(value: Any) -> float | None:
+    """把 PaddleOCR 的置信度转成 float；兼容 numpy 标量等非内置数值类型，非法值返回 None。"""
+    if value is None or isinstance(value, (bool, str, bytes)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _extract_lines(raw: Any) -> list[tuple[str, float | None]]:
     lines: list[tuple[str, float | None]] = []
 
     def collect(node: Any) -> None:
-        if node is None:
+        if node is None or isinstance(node, (str, bytes)):
             return
         if isinstance(node, dict):
             if "rec_texts" in node:
@@ -27,7 +37,7 @@ def _extract_lines(raw: Any) -> list[tuple[str, float | None]]:
                 scores = node.get("rec_scores") or [None] * len(texts)
                 for text, score in zip(texts, scores):
                     if str(text).strip():
-                        lines.append((str(text), float(score) if isinstance(score, (int, float)) else None))
+                        lines.append((str(text), _to_score(score)))
             else:
                 for value in node.values():
                     collect(value)
@@ -39,26 +49,38 @@ def _extract_lines(raw: Any) -> list[tuple[str, float | None]]:
                 and isinstance(node[1], (list, tuple))
                 and len(node[1]) == 2
                 and isinstance(node[1][0], str)
-                and isinstance(node[1][1], (int, float))
             ):
-                text = node[1][0]
-                if text.strip():
-                    lines.append((text, float(node[1][1])))
-                return
-            if len(node) == 2 and isinstance(node[0], str) and isinstance(node[1], (int, float)):
+                score = _to_score(node[1][1])
+                if score is not None:
+                    text = node[1][0]
+                    if text.strip():
+                        lines.append((text, score))
+                    return
+            if len(node) == 2 and isinstance(node[0], str):
                 # 单独的 (text, score) 元素
-                if node[0].strip():
-                    lines.append((node[0], float(node[1])))
-                return
+                score = _to_score(node[1])
+                if score is not None:
+                    if node[0].strip():
+                        lines.append((node[0], score))
+                    return
             for item in node:
                 collect(item)
             return
         if hasattr(node, "rec_texts"):
-            texts = getattr(node, "rec_texts") or []
+            texts = getattr(node, "rec_texts", None) or []
             scores = getattr(node, "rec_scores", None) or [None] * len(texts)
             for text, score in zip(texts, scores):
                 if str(text).strip():
-                    lines.append((str(text), float(score) if isinstance(score, (int, float)) else None))
+                    lines.append((str(text), _to_score(score)))
+            return
+        # 兼容生成器等一次性可迭代对象（如 PaddleOCR 3.x predict() 的返回）
+        if hasattr(node, "__iter__"):
+            try:
+                items = list(node)
+            except TypeError:
+                return
+            for item in items:
+                collect(item)
 
     collect(raw)
     return lines
@@ -80,10 +102,13 @@ class PaddleOCREngine(OCREngine):
                 'pip install "wengu[ocr-paddle]"（首次运行会自动下载模型，需要联网；模型缓存后可离线使用）。'
             ) from exc
         try:
-            self._ocr = PaddleOCR(use_angle_cls=True, lang=self.lang, show_log=False)
-        except TypeError:
-            # PaddleOCR 3.x 移除了 use_angle_cls/show_log 参数
-            self._ocr = PaddleOCR(lang=self.lang)
+            try:
+                self._ocr = PaddleOCR(use_angle_cls=True, lang=self.lang, show_log=False)
+            except TypeError:
+                # PaddleOCR 3.x 移除了 use_angle_cls/show_log 参数
+                self._ocr = PaddleOCR(lang=self.lang)
+        except Exception as exc:  # pragma: no cover - 依赖外部模型/运行库
+            raise OCREngineUnavailable(f"PaddleOCR 初始化失败（请检查安装与模型下载）：{exc}") from exc
 
     def recognize(self, image: Image.Image, context: OCRContext | None = None) -> OCRResult:
         if self._ocr is None:
@@ -95,8 +120,11 @@ class PaddleOCREngine(OCREngine):
                 "PaddleOCR 需要 numpy 支持，请安装 PaddleOCR 的完整依赖（pip install paddleocr 会自动安装）。"
             ) from exc
         array = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()  # PaddleOCR 使用 BGR
+        runner = getattr(self._ocr, "ocr", None) or getattr(self._ocr, "predict", None)
+        if not callable(runner):
+            raise OCREngineUnavailable("PaddleOCR 实例缺少 ocr()/predict() 方法，请检查安装版本")
         try:
-            raw = self._ocr.ocr(array)
+            raw = runner(array)
         except Exception as exc:  # pragma: no cover - 依赖外部模型
             raise OCREngineUnavailable(f"PaddleOCR 识别失败：{exc}") from exc
 
