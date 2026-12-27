@@ -2,6 +2,22 @@
 
 本项目当前处于 `0.x` 开发期，公开接口与行为可能随迭代调整；所有显著变更记录在此文件中。
 
+## [Unreleased]
+
+### 改进与修复（OCR 适配器）
+
+- **PaddleOCR 适配器健壮性**：
+  - `_extract_lines` 兼容非内置数值类型的置信度（如 `numpy.float32` 等可转 `float` 的数值），避免 2.x/3.x 分数因 `isinstance(..., (int, float))` 判断失败而丢失；布尔、字符串等非法分数按“无置信度”处理但保留文本。
+  - 支持返回生成器等一次性可迭代对象的 OCR 结果（如 3.x `predict()`），并补充 `ocr()` 缺失时回退调用 `predict()`；实例两者都没有时抛出清晰的 `OCREngineUnavailable`。
+  - PaddleOCR 初始化失败（如模型下载/运行库问题）统一包装为 `OCREngineUnavailable`（含“初始化失败”提示），不再向 CLI 抛出原始堆栈。
+- **Tesseract 适配器**：未改实现，补充离线单测锁定现有行为（语言参数、RGB 转换、空白/负分/非数字置信度、缺主程序/缺 `chi_sim`/非预期异常透传）。
+
+### 测试与文档
+
+- 新增 `tests/test_ocr_adapters.py`（10 项）：通过注入假的 `pytesseract` / `paddleocr` / `numpy` 模块覆盖两个真实适配器的解析、置信度与错误分支，**不需要安装真实 OCR 引擎**，也不新增任何运行或测试依赖。
+- 测试总数 83 → **93 项**，`ruff` 零告警；README、`docs/架构与契约.md`、`docs/验收与验证记录.md` 同步更新。
+- 真实 Tesseract / PaddleOCR 精度仍**未实测**（本机未安装），安装后运行 `python -m wengu eval-corpora --ocr tesseract` / `--ocr paddleocr` 并按记录复核。
+
 ## [v0.2.0] - 2026-12-27
 
 ### 新增功能
@@ -61,3 +77,4 @@
 
 [v0.1.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.1.0
 [v0.2.0]: https://github.com/KlldYKG/wengu/releases/tag/v0.2.0
+[Unreleased]: https://github.com/KlldYKG/wengu/compare/v0.2.0...main

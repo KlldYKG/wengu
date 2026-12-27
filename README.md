@@ -29,7 +29,7 @@
 
 - 可运行：`python -m wengu demo` 一条命令跑通“扫描 → 切题 → 校对 → 组卷 → 报告”并生成 6 份 PDF 与指标文件（见 `output/demo/`）。
 - v0.2.0 新增：入库后卡片编辑（Web 弹层 / `cards edit`）、撤销上次确认（Web 按钮 / `drafts undo`，已有复习或已组卷时拒绝）、一致性备份与恢复（`backup` / `restore`，覆盖前自动备份当前数据库）、班级数据导出（`export` CSV/JSON，CSV 带 BOM 可用 Excel 直接打开）。
-- 测试：**83 项 pytest 全部通过**（约 40~45 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、卡片编辑与撤销确认、备份/恢复/导出、CLI 端到端；`ruff` 零告警；GitHub Actions CI 在 `windows-latest` × Python 3.10 / 3.13 上自动执行 lint、全量测试与 `demo` 冒烟。
+- 测试：**93 项 pytest 全部通过**（约 40~45 秒），覆盖调度仿真、100 题 PDF 版式回归、Web API 原子性与安全边界、卡片编辑与撤销确认、备份/恢复/导出、Tesseract / PaddleOCR 适配器离线单测、CLI 端到端；`ruff` 零告警；GitHub Actions CI 在 `windows-latest` × Python 3.10 / 3.13 上自动执行 lint、全量测试与 `demo` 冒烟。
 - 已交付示例产物：`output/demo/DEMO_SUMMARY.md`、`output/demo/papers/*.pdf`、`output/demo/reports/report_class1_2026-12-25.pdf`（1 页）。
 - 诚实声明：本机没有安装 Tesseract 与 PaddleOCR，因此**真实 OCR 精度未实测**；演示与测试中的识别率 100% 来自 `sidecar` 替身引擎（读取语料库自带的模拟初稿，仅验证切题与链路）。安装真实引擎后运行 `python -m wengu eval-corpora --ocr tesseract` 即可实测真实指标。
 
@@ -169,7 +169,7 @@ python -m wengu export --class-id 1 --format csv
 ```
 wengu/
 ├── pyproject.toml / requirements.txt / LICENSE / README.md / CHANGELOG.md
-├── .github/workflows/ci.yml             GitHub Actions：ruff + 83 项 pytest + demo 冒烟
+├── .github/workflows/ci.yml             GitHub Actions：ruff + 93 项 pytest + demo 冒烟
 ├── run_demo.bat / start_wengu.bat       Windows 双击入口
 ├── wengu/
 │   ├── __main__.py / cli.py             统一入口（python -m wengu）
@@ -203,7 +203,7 @@ wengu/
 │   ├── label_pack.json                  示例知识点标签包（25 个节点）
 │   ├── build_corpora.py                 生成 3 页自造扫描件 + 标注 + sidecar 初稿
 │   └── scans/                           900×1273 PNG、*.expected.json、*.ocr.json
-├── tests/                               11 个测试文件、83 项测试（约 3200 行）
+├── tests/                               12 个测试文件、93 项测试（约 3500 行）
 ├── docs/
 │   ├── 架构与契约.md                    模块依赖、三大契约、数据流与失败语义
 │   ├── 数据模型.md                      12 张表、字段说明、统计口径
@@ -258,7 +258,7 @@ wengu/
 ## 验证
 
 ```bash
-python -m pytest                    # 83 passed
+python -m pytest                    # 93 passed
 python -m ruff check wengu tests corpora
 python -m wengu demo --out output/demo
 python -m wengu eval-corpora --ocr sidecar --out output/demo/corpora_metrics.json
@@ -267,7 +267,7 @@ python -m wengu simulate --out output/demo/simulation_summary.json
 
 当前实测摘要（详见 `docs/验收与验证记录.md`）：
 
-- **83 项测试全部通过**：SM-2 纯函数、调度服务与原子性、16 周仿真、切题/OCR 插件、录入幂等/失败回滚/强制重跑保护与裁切图清理、指标函数、选卡策略、100 题 PDF 版式（逐字符边界、题号/答案一一对应、答案独立起页）、学情报告一页与无排名、Web API 原子性与安全边界（Host / Content-Type / CSP / 通用 500）、查询次数有界回归、**卡片编辑与归属校验、撤销确认（禁止撤销有复习/组卷/归档的卡片）及浏览器端恢复流程、一致性备份与恢复（含覆盖前自动备份与非法备份保护）、JSON/CSV 导出（BOM、字段与内容校验）**、CLI 子命令与真实子进程入口、示例数据、演示目录保护与演示产物。
+- **93 项测试全部通过**：SM-2 纯函数、调度服务与原子性、16 周仿真、切题/OCR 插件、**Tesseract 与 PaddleOCR 适配器离线单测（假模块隔离 pytesseract / paddleocr / numpy，覆盖 2.x/3.x 返回结构、数值分数转换、生成器与 predict 回退、缺依赖/缺二进制/初始化失败等错误路径）**、录入幂等/失败回滚/强制重跑保护与裁切图清理、指标函数、选卡策略、100 题 PDF 版式（逐字符边界、题号/答案一一对应、答案独立起页）、学情报告一页与无排名、Web API 原子性与安全边界（Host / Content-Type / CSP / 通用 500）、查询次数有界回归、卡片编辑与归属校验、撤销确认（禁止撤销有复习/组卷/归档的卡片）及浏览器端恢复流程、一致性备份与恢复（含覆盖前自动备份与非法备份保护）、JSON/CSV 导出（BOM、字段与内容校验）、CLI 子命令与真实子进程入口、示例数据、演示目录保护与演示产物。
 - **语料库（sidecar）**：3 页 / 16 题块，切题 P=R=F1=1.0，平均 IoU 0.9192，倾斜矫正最大误差 0.15°；OCR 字符准确率 1.0（**模拟初稿，非真实 OCR**）。
 - **学期仿真（16 周 × 5 种答题模式 × 8 卡 = 481 次复习事件）**：间隔全部落在 1~42 天；236 次“连续答错”检查中间隔与 EF 均未放大；已掌握事件间隔均 ≥28 天；始终答对组平均复习 6.0 次/卡，显著少于始终答错组的 16.0 次/卡；摘要 `e34a5c2f613f1a8f…`（可复现）。
 
