@@ -8,9 +8,11 @@ from wengu.cards import repository as repo
 from wengu.scheduler.service import (
     compute_priority,
     due_queue,
+    get_last_review_batch,
     get_schedule,
     grade_batch,
     record_review,
+    undo_last_grade_batch,
 )
 
 
@@ -78,12 +80,106 @@ def test_grade_batch_is_atomic_on_any_invalid_entry(conn, classroom):
         grade_batch(conn, [(c1, "correct"), (c2, "unsure")], "2026-12-05")
     with pytest.raises(ValueError, match="为空"):
         grade_batch(conn, [], "2026-12-05")
+    # 失败的批次不产生复习记录，也不留下可撤销批次
+    assert repo.list_reviews(conn) == []
+    assert get_last_review_batch(conn) is None
+    with pytest.raises(ValueError, match="没有可撤销"):
+        undo_last_grade_batch(conn)
 
     # 以上失败均不得留下任何副作用
     state = get_schedule(conn, c1)
     assert state.total_reviews == 0 and state.due_date == "2026-12-01" and state.interval_days == 0
     assert repo.get_card(conn, c1).mastery == 0
     assert repo.list_reviews(conn) == []
+
+
+def test_undo_last_grade_batch_restores_previous_state(conn, classroom):
+    c1 = _card(conn, classroom, stem="撤销用题一")
+    c2 = _card(conn, classroom, stem="撤销用题二", difficulty=5, cause="knowledge_gap")
+    before1, before2 = get_schedule(conn, c1), get_schedule(conn, c2)
+    assert repo.get_card(conn, c1).mastery == 0 and repo.get_card(conn, c2).mastery == 0
+
+    grade_batch(conn, [(c1, "correct"), (c2, "incorrect")], "2026-12-05")
+    batch = get_last_review_batch(conn)
+    assert batch is not None
+    assert (batch["reviewed_on"], batch["entry_count"], batch["paper_id"]) == ("2026-12-05", 2, None)
+    assert len(repo.list_reviews(conn)) == 2
+    assert get_schedule(conn, c1) != before1 and repo.get_card(conn, c1).mastery != 0
+
+    result = undo_last_grade_batch(conn)
+    assert (result.batch_id, result.reviewed_on, result.card_ids, result.restored_count) == (
+        batch["id"], "2026-12-05", (c1, c2), 2
+    )
+    assert result.to_dict() == {
+        "batch_id": batch["id"],
+        "reviewed_on": "2026-12-05",
+        "card_ids": [c1, c2],
+        "restored_count": 2,
+    }
+    assert get_schedule(conn, c1) == before1 and get_schedule(conn, c2) == before2
+    assert repo.get_card(conn, c1).mastery == 0 and repo.get_card(conn, c2).mastery == 0
+    assert repo.list_reviews(conn) == []
+    assert get_last_review_batch(conn) is None
+
+    # 已撤销的最近一批不能重复撤销
+    with pytest.raises(ValueError, match="已经撤销"):
+        undo_last_grade_batch(conn)
+
+    # 撤销后可重新提交并再次撤销（不连锁回退更早的提交）
+    grade_batch(conn, [(c1, "correct")], "2026-12-06")
+    assert get_last_review_batch(conn)["entry_count"] == 1
+    undo_last_grade_batch(conn)
+    assert repo.list_reviews(conn) == []
+
+    # 单条录入 record_review 不属于批量提交，不产生新的可撤销批次
+    record_review(conn, c1, "correct", "2026-12-07")
+    assert get_last_review_batch(conn) is None
+    with pytest.raises(ValueError, match="已经撤销"):
+        undo_last_grade_batch(conn)
+
+
+def test_undo_last_grade_batch_guards_newer_reviews_and_manual_changes(conn, classroom):
+    c1 = _card(conn, classroom, stem="守卫题一")
+    c2 = _card(conn, classroom, stem="守卫题二")
+    grade_batch(conn, [(c1, "correct"), (c2, "correct")], "2026-12-05")
+
+    # c1 后续又单条复习了一次（不产生新批次），该批不能被撤销
+    record_review(conn, c1, "incorrect", "2026-12-06")
+    assert len(repo.list_reviews(conn)) == 3
+    with pytest.raises(ValueError, match="更新的复习记录"):
+        undo_last_grade_batch(conn)
+    assert len(repo.list_reviews(conn)) == 3
+    assert get_last_review_batch(conn) is not None
+
+    # 新卡片的批次：手工改动调度状态后拒绝撤销，且不产生半成品
+    c3 = _card(conn, classroom, stem="守卫题三")
+    grade_batch(conn, [(c3, "correct")], "2026-12-07")
+    assert get_last_review_batch(conn)["entry_count"] == 1
+    with conn:
+        conn.execute("UPDATE schedules SET interval_days = interval_days + 1 WHERE card_id = ?", (c3,))
+    reviews_before = len(repo.list_reviews(conn))
+    with pytest.raises(ValueError, match="调度状态与提交时不一致"):
+        undo_last_grade_batch(conn)
+    assert len(repo.list_reviews(conn)) == reviews_before
+    assert get_last_review_batch(conn) is not None
+
+
+def test_undo_last_grade_batch_guards_archived_and_missing_records(conn, classroom):
+    c1 = _card(conn, classroom, stem="归档守卫题")
+    grade_batch(conn, [(c1, "correct")], "2026-12-05")
+    with conn:
+        repo.archive_card(conn, c1)
+    with pytest.raises(ValueError, match="已归档"):
+        undo_last_grade_batch(conn)
+    assert len(repo.list_reviews(conn)) == 1
+
+    c2 = _card(conn, classroom, stem="记录被改动题")
+    grade_batch(conn, [(c2, "correct")], "2026-12-06")
+    with conn:
+        conn.execute("DELETE FROM reviews WHERE card_id = ?", (c2,))
+    with pytest.raises(ValueError, match="复习记录已变化"):
+        undo_last_grade_batch(conn)
+    assert get_last_review_batch(conn) is not None
 
 
 def test_record_review_single_and_archived_rejected(conn, classroom):

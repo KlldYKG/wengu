@@ -12,7 +12,8 @@ API 一览（全部返回 JSON，错误为 {"error": "..."}）：
   POST /api/cards/{id}/update       修改卡片内容、知识点或归属
   GET  /api/queue?class_id=&as_of=  到期队列（只读）
   GET  /api/papers?class_id=        已生成试卷记录
-  POST /api/reviews/batch           批量录入“答对/答错”
+  POST /api/reviews/batch           批量录入“答对/答错”，返回 outcomes 与 batch_id
+  POST /api/reviews/undo-last       撤销最近一次批量录入提交
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from ..config import Settings
 from ..db import connect, init_db, today_iso
 from ..models import CAUSE_DESCRIPTIONS, Cause, DraftStatus
 from ..pipeline.intake import resolve_crop_path
-from ..scheduler.service import due_queue, grade_batch
+from ..scheduler.service import due_queue, get_last_review_batch, grade_batch, undo_last_grade_batch
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 1_000_000
@@ -377,6 +378,7 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
                 "active_cards": int(active_cards),
                 "papers": int(paper_count),
                 "last_confirmed": last_confirmed,
+                "last_review_batch": get_last_review_batch(conn),
             },
         }
 
@@ -443,6 +445,9 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
                 self._post_card_update(conn, int(update_match.group(1)), body)
             elif path == "/api/reviews/batch":
                 self._post_reviews_batch(conn, body)
+            elif path == "/api/reviews/undo-last":
+                result = undo_last_grade_batch(conn)
+                self._send_json(200, {"ok": True, **result.to_dict()})
             else:
                 self._send_json(404, {"error": "接口不存在"})
         finally:
@@ -580,7 +585,15 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError) as exc:
                 raise ValueError("paper_id 必须是整数或 null") from exc
         outcomes = grade_batch(conn, entries, reviewed_on, paper_id=paper_id)
-        self._send_json(200, {"ok": True, "outcomes": [o.to_dict() for o in outcomes]})
+        batch = get_last_review_batch(conn)
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "outcomes": [o.to_dict() for o in outcomes],
+                "batch_id": batch["id"] if batch is not None else None,
+            },
+        )
 
 
 def create_server(settings: Settings, *, host: str = "127.0.0.1", port: int = 8765) -> WenGuHTTPServer:

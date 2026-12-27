@@ -108,6 +108,13 @@
     undoBtn.title = lastConfirmed
       ? `撤销最近一次确认：草稿 #${lastConfirmed.draft_id} → 卡片 #${lastConfirmed.card_id}`
       : "暂无可撤销的确认记录";
+
+    const lastBatch = state.meta.stats.last_review_batch;
+    const undoGradesBtn = $("btn-undo-grades");
+    undoGradesBtn.disabled = !lastBatch;
+    undoGradesBtn.title = lastBatch
+      ? `撤销最近一次批量录入（批次 #${lastBatch.id}，${lastBatch.entry_count} 张卡，复习日期 ${lastBatch.reviewed_on}）`
+      : "暂无可撤销的批量录入提交";
   }
 
   function renderCauseOptions() {
@@ -493,6 +500,42 @@
     $("btn-submit-grades").disabled = count === 0;
   }
 
+  async function onUndoGradesClick() {
+    if (state.submitting) return;
+    const last = state.meta && state.meta.stats.last_review_batch;
+    if (!last) {
+      toast("没有可撤销的批量录入");
+      return;
+    }
+    if (
+      !window.confirm(
+        `撤销最近一次批量录入（批次 #${last.id}，共 ${last.entry_count} 张卡）？\n该批复习记录会被删除，相关卡片的下次复习日期与掌握度恢复到提交前。`
+      )
+    ) {
+      return;
+    }
+    state.submitting = true;
+    $("btn-undo-grades").disabled = true;
+    try {
+      const result = await api("/api/reviews/undo-last", { method: "POST", body: {} });
+      const box = $("grade-result");
+      box.hidden = false;
+      box.innerHTML = `<b>已撤销批次 #${result.batch_id} 的批量录入（复习日期 ${esc(
+        result.reviewed_on
+      )}，共 ${result.restored_count} 张卡）。</b>相关卡片的复习记录已删除，调度状态已恢复到提交前。`;
+      toast(`已撤销批量录入：${result.restored_count} 张卡已恢复`);
+      await refreshMeta();
+      await loadCards();
+    } catch (err) {
+      const box = $("grade-result");
+      box.hidden = false;
+      box.innerHTML = `<b>撤销失败：</b>${esc(err.message)}（数据未改变）`;
+      await refreshMeta();
+    } finally {
+      state.submitting = false;
+    }
+  }
+
   async function submitGrades() {
     if (!state.marks.size) return;
     const reviewedOn = $("g-date").value || todayIso();
@@ -524,9 +567,10 @@
         .join("");
       const box = $("grade-result");
       box.hidden = false;
-      box.innerHTML = `<b>已录入 ${outcomes.length} 条结果（答对 ${correct} / 答错 ${incorrect}）。</b>调度引擎已更新下次复习日期：<ul class="result-list">${details}</ul>`;
+      box.innerHTML = `<b>已录入 ${outcomes.length} 条结果（答对 ${correct} / 答错 ${incorrect}）。</b>调度引擎已更新下次复习日期：<ul class="result-list">${details}</ul><div class="result-hint">如发现点错，可点上方「撤销上次提交」恢复本批所有卡片状态。</div>`;
       state.marks.clear();
       toast(`批量录入成功：共 ${outcomes.length} 条`);
+      await refreshMeta();
       await loadCards();
     } catch (err) {
       const box = $("grade-result");
@@ -660,7 +704,7 @@
     $("tab-hint").textContent =
       tab === "review"
         ? "快捷键：Ctrl + Enter 确认入库；Alt + 1~4 选择错因；确认后自动跳到下一题"
-        : "先选班级与复习日期，逐题点选“对 / 错”，再提交本批";
+        : "先选班级与复习日期，逐题点选“对 / 错”，再提交本批；点错可点「撤销上次提交」恢复";
     if (tab === "grading") loadCards().catch((err) => toast(err.message));
   }
 
@@ -721,6 +765,7 @@
       updateGradingSummary();
     });
     $("btn-submit-grades").addEventListener("click", submitGrades);
+    $("btn-undo-grades").addEventListener("click", onUndoGradesClick);
 
     document.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {

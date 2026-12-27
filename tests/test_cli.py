@@ -183,6 +183,42 @@ def test_intake_and_drafts_commands(tmp_path: Path, capsys, corpora_dir: Path):
     assert code == 2 and "未知 OCR 引擎" in err
 
 
+def test_grade_undo_last_command(tmp_path: Path, capsys):
+    home = tmp_path / "home"
+    assert main(["--home", str(home), "seed-demo", "--date", "2026-12-25"]) == 0
+    capsys.readouterr()
+
+    # 没有批量提交记录时明确报错
+    code, out, err = _run(capsys, ["--home", str(home), "grade", "--undo-last"])
+    assert code == 2 and "没有可撤销" in err
+
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    before = {c["id"]: c for c in json.loads(out)}
+    assert before[1]["mastery"] == 0
+
+    code, out, _ = _run(capsys, ["--home", str(home), "grade", "--set", "1=correct,2=错", "--date", "2026-12-25"])
+    assert code == 0 and "已录入 2 条结果" in out
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    graded = {c["id"]: c for c in json.loads(out)}
+    assert graded[1]["due_date"] == "2026-12-26"
+    assert graded[1]["total_reviews"] == before[1]["total_reviews"] + 1
+    assert graded[2]["due_date"] == "2026-12-26"
+    assert graded[2]["total_reviews"] == before[2]["total_reviews"] + 1
+    assert graded[1]["last_grade"] == "correct" and graded[2]["last_grade"] == "incorrect"
+
+    code, out, err = _run(capsys, ["--home", str(home), "grade", "--undo-last"])
+    assert code == 0 and "已撤销最近一次批量录入" in out and "共 2 张卡" in out, err
+    assert "卡片 #1、#2" in out and "该批复习记录已删除" in out
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    restored = {c["id"]: c for c in json.loads(out)}
+    for card_id in (1, 2):
+        assert restored[card_id] == before[card_id], (card_id, restored[card_id], before[card_id])
+
+    # 重复撤销被拒绝
+    code, out, err = _run(capsys, ["--home", str(home), "grade", "--undo-last"])
+    assert code == 2 and "已经撤销" in err
+
+
 def test_eval_corpora_and_simulate_commands(tmp_path: Path, capsys, corpora_dir: Path):
     metrics_path = tmp_path / "metrics.json"
     code, out, err = _run(

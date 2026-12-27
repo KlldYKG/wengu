@@ -146,3 +146,14 @@ CREATE TABLE IF NOT EXISTS reviews (
 
 CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id, reviewed_on);
 CREATE INDEX IF NOT EXISTS idx_reviews_date ON reviews(reviewed_on);
+
+-- 批量录入提交的批次快照：用于“撤销最近一次批量录入”（旧库打开时由 init_db 自动补建）
+CREATE TABLE IF NOT EXISTS review_batches (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    reviewed_on TEXT NOT NULL,
+    paper_id    INTEGER REFERENCES papers(id) ON DELETE SET NULL,
+    entry_count INTEGER NOT NULL,
+    created_at  TEXT NOT NULL,
+    undone_at   TEXT,
+    snapshot    TEXT NOT NULL                  -- JSON：每张卡的 review_id、复习前状态与提交后状态
+);

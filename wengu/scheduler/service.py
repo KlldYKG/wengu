@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
@@ -57,6 +58,62 @@ class DueItem:
     state: ScheduleState
     overdue_days: int
     priority: float
+
+
+@dataclass(frozen=True)
+class ReviewUndoResult:
+    batch_id: int
+    reviewed_on: str
+    card_ids: tuple[int, ...]
+
+    @property
+    def restored_count(self) -> int:
+        return len(self.card_ids)
+
+    def to_dict(self) -> dict:
+        return {
+            "batch_id": self.batch_id,
+            "reviewed_on": self.reviewed_on,
+            "card_ids": list(self.card_ids),
+            "restored_count": self.restored_count,
+        }
+
+
+def _schedule_snapshot(state: ScheduleState, mastery: int) -> dict[str, object]:
+    return {
+        "ease_factor": state.ease_factor,
+        "interval_days": state.interval_days,
+        "repetitions": state.repetitions,
+        "lapses": state.lapses,
+        "streak": state.streak,
+        "due_date": state.due_date,
+        "last_review_date": state.last_review_date,
+        "last_grade": state.last_grade.value if state.last_grade else None,
+        "last_quality": state.last_quality,
+        "mastered": bool(state.mastered),
+        "total_reviews": state.total_reviews,
+        "mastery": int(mastery),
+    }
+
+
+def _schedule_matches(row: sqlite3.Row, snapshot: dict[str, object]) -> bool:
+    last_grade = row["last_grade"]
+    last_quality = row["last_quality"]
+    expected_quality = snapshot["last_quality"]
+    return (
+        abs(float(row["ease_factor"]) - float(snapshot["ease_factor"])) < 1e-9
+        and int(row["interval_days"]) == int(snapshot["interval_days"])
+        and int(row["repetitions"]) == int(snapshot["repetitions"])
+        and int(row["lapses"]) == int(snapshot["lapses"])
+        and int(row["streak"]) == int(snapshot["streak"])
+        and row["due_date"] == snapshot["due_date"]
+        and row["last_review_date"] == snapshot["last_review_date"]
+        and last_grade == snapshot["last_grade"]
+        and (None if last_quality is None else int(last_quality))
+        == (None if expected_quality is None else int(expected_quality))
+        and bool(row["mastered"]) == bool(snapshot["mastered"])
+        and int(row["total_reviews"]) == int(snapshot["total_reviews"])
+    )
 
 
 def _schedule_from_row(row: sqlite3.Row) -> ScheduleState:
@@ -148,7 +205,7 @@ def _apply_one(
         ),
     )
     conn.execute("UPDATE cards SET mastery = ?, updated_at = ? WHERE id = ?", (mastery, now, card.id))
-    conn.execute(
+    cursor = conn.execute(
         """
         INSERT INTO reviews(card_id, reviewed_on, grade, quality, interval_after, due_after, ef_after, paper_id, created_at)
         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -165,7 +222,8 @@ def _apply_one(
             now,
         ),
     )
-    return ReviewOutcome(
+    review_id = int(cursor.lastrowid)
+    outcome = ReviewOutcome(
         card_id=card.id,
         grade=grade,
         reviewed_on=reviewed_on_iso,
@@ -182,6 +240,7 @@ def _apply_one(
         mastery_after=mastery,
         mastered_after=updated.mastered,
     )
+    return outcome, review_id
 
 
 def record_review(
@@ -199,7 +258,8 @@ def record_review(
     reviewed_iso = normalize_iso_date(reviewed_on, "reviewed_on")
     with conn:
         card = get_card(conn, card_id)
-        return _apply_one(conn, card, parsed_grade, reviewed_iso, cfg, paper_id)
+        outcome, _ = _apply_one(conn, card, parsed_grade, reviewed_iso, cfg, paper_id)
+        return outcome
 
 
 def grade_batch(
@@ -209,10 +269,12 @@ def grade_batch(
     *,
     paper_id: int | None = None,
     cfg: SchedulerConfig | None = None,
+    track_batch: bool = True,
 ) -> list[ReviewOutcome]:
     """批量录入对/错（同一批同一日期）。
 
     事务语义：任一条目非法（卡片不存在、已归档、重复、结果非法）则整批不生效。
+    track_batch=False 时不写入 review_batches（用于示例数据的历史复习记录，避免被“撤销上次提交”误回退）。
     """
     cfg = cfg or SchedulerConfig()
     reviewed_iso = normalize_iso_date(reviewed_on, "reviewed_on")
@@ -228,7 +290,147 @@ def grade_batch(
         raise ValueError("批量录入内容为空")
     with conn:
         cards = [get_card(conn, cid) for cid, _ in parsed]
-        return [_apply_one(conn, card, grade, reviewed_iso, cfg, paper_id) for card, (_, grade) in zip(cards, parsed)]
+        card_ids = [card.id for card in cards]
+        before_schedules = get_schedules(conn, card_ids) if track_batch else {}
+        results = [
+            _apply_one(conn, card, grade, reviewed_iso, cfg, paper_id)
+            for card, (_, grade) in zip(cards, parsed)
+        ]
+        outcomes = [outcome for outcome, _ in results]
+        if track_batch:
+            after_schedules = get_schedules(conn, card_ids)
+            entries: list[dict[str, object]] = []
+            for card, (outcome, review_id) in zip(cards, results):
+                entries.append(
+                    {
+                        "card_id": card.id,
+                        "review_id": review_id,
+                        "before": _schedule_snapshot(before_schedules[card.id], card.mastery),
+                        "after": _schedule_snapshot(after_schedules[card.id], outcome.mastery_after),
+                    }
+                )
+            now = utc_now()
+            conn.execute(
+                """
+                INSERT INTO review_batches(reviewed_on, paper_id, entry_count, created_at, snapshot)
+                VALUES(?, ?, ?, ?, ?)
+                """,
+                (
+                    reviewed_iso,
+                    paper_id,
+                    len(outcomes),
+                    now,
+                    json.dumps({"entries": entries}, ensure_ascii=False),
+                ),
+            )
+        return outcomes
+
+
+def get_last_review_batch(conn) -> dict | None:
+    """最近一次提交的批量录入批次摘要；若该批已撤销或从未提交则返回 None。"""
+    row = conn.execute(
+        """
+        SELECT id, reviewed_on, paper_id, entry_count, created_at, undone_at
+        FROM review_batches ORDER BY id DESC LIMIT 1
+        """
+    ).fetchone()
+    if row is None or row["undone_at"] is not None:
+        return None
+    return {
+        "id": int(row["id"]),
+        "reviewed_on": row["reviewed_on"],
+        "paper_id": row["paper_id"],
+        "entry_count": int(row["entry_count"]),
+        "created_at": row["created_at"],
+    }
+
+
+def undo_last_grade_batch(conn) -> ReviewUndoResult:
+    """撤销最近一次批量录入提交：删除该批 reviews 并恢复卡片调度状态。
+
+    仅允许对“最新一批且尚未撤销”的提交操作；若期间卡片被再次复习、归档或状态被其他操作改动，
+    拒绝撤销并保持全部数据不变。
+    """
+    with conn:
+        row = conn.execute(
+            "SELECT id, reviewed_on, entry_count, undone_at, snapshot FROM review_batches ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            raise ValueError("没有可撤销的批量录入记录")
+        if row["undone_at"] is not None:
+            raise ValueError("最近一次批量录入已经撤销，不能重复撤销")
+        batch_id = int(row["id"])
+        snapshot = json.loads(row["snapshot"])
+        entries = snapshot.get("entries") or []
+        if not entries:
+            raise ValueError(f"批量录入批次 #{batch_id} 缺少可恢复的状态快照")
+
+        # 先整体校验，再在同一事务内删除复习记录并恢复状态
+        card_ids: list[int] = []
+        for entry in entries:
+            card_id = int(entry["card_id"])
+            review_id = int(entry["review_id"])
+            card_ids.append(card_id)
+            card_row = conn.execute("SELECT status, mastery FROM cards WHERE id = ?", (card_id,)).fetchone()
+            if card_row is None:
+                raise ValueError(f"卡片 #{card_id} 不存在，无法撤销该批录入")
+            if card_row["status"] != "active":
+                raise ValueError(f"卡片 #{card_id} 已归档，不能撤销该批录入")
+            review_row = conn.execute(
+                "SELECT 1 FROM reviews WHERE id = ? AND card_id = ?", (review_id, card_id)
+            ).fetchone()
+            if review_row is None:
+                raise ValueError(f"卡片 #{card_id} 的复习记录已变化，无法撤销该批录入")
+            newer = conn.execute(
+                "SELECT 1 FROM reviews WHERE card_id = ? AND id > ? LIMIT 1", (card_id, review_id)
+            ).fetchone()
+            if newer is not None:
+                raise ValueError(f"卡片 #{card_id} 已有更新的复习记录，不能撤销该批录入")
+            sched_row = conn.execute("SELECT * FROM schedules WHERE card_id = ?", (card_id,)).fetchone()
+            if sched_row is None:
+                raise ValueError(f"卡片 #{card_id} 缺少调度状态，无法撤销该批录入")
+            after = entry["after"]
+            if int(card_row["mastery"]) != int(after["mastery"]) or not _schedule_matches(sched_row, after):
+                raise ValueError(f"卡片 #{card_id} 的调度状态与提交时不一致，不能撤销该批录入")
+
+        now = utc_now()
+        for entry in entries:
+            card_id = int(entry["card_id"])
+            review_id = int(entry["review_id"])
+            before = entry["before"]
+            conn.execute("DELETE FROM reviews WHERE id = ? AND card_id = ?", (review_id, card_id))
+            conn.execute(
+                """
+                UPDATE schedules
+                SET ease_factor = ?, interval_days = ?, repetitions = ?, lapses = ?, streak = ?,
+                    due_date = ?, last_review_date = ?, last_grade = ?, last_quality = ?,
+                    mastered = ?, total_reviews = ?, updated_at = ?
+                WHERE card_id = ?
+                """,
+                (
+                    float(before["ease_factor"]),
+                    int(before["interval_days"]),
+                    int(before["repetitions"]),
+                    int(before["lapses"]),
+                    int(before["streak"]),
+                    before["due_date"],
+                    before["last_review_date"],
+                    before["last_grade"],
+                    before["last_quality"],
+                    1 if before["mastered"] else 0,
+                    int(before["total_reviews"]),
+                    now,
+                    card_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE cards SET mastery = ?, updated_at = ? WHERE id = ?",
+                (int(before["mastery"]), now, card_id),
+            )
+        conn.execute("UPDATE review_batches SET undone_at = ? WHERE id = ?", (now, batch_id))
+        return ReviewUndoResult(
+            batch_id=batch_id, reviewed_on=row["reviewed_on"], card_ids=tuple(card_ids)
+        )
 
 
 def due_queue(

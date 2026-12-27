@@ -453,6 +453,92 @@ def test_reviews_batch_api_is_atomic_and_updates_queue(web_server, tmp_path):
     assert papers["papers"][0]["kind"] == "common"
 
 
+def test_reviews_undo_last_api(web_server):
+    base = web_server.base
+    class_id = web_server.classroom["class_id"]
+    point_id = web_server.classroom["points"]["数学/数与代数/一元一次方程"]
+    _, pending, _ = _http(f"{base}/api/drafts?status=pending")
+    drafts = pending["drafts"]
+    payload = {
+        "stem": "1. 解方程：x + 1 = 2。",
+        "answer": "x = 1",
+        "cause": "calculation",
+        "knowledge_point_ids": [point_id],
+        "difficulty": 2,
+        "reviewed_on": "2026-12-20",
+    }
+    _, r1, _ = _http(f"{base}/api/drafts/{drafts[0]['id']}/confirm", "POST", payload)
+    _, r2, _ = _http(
+        f"{base}/api/drafts/{drafts[1]['id']}/confirm", "POST",
+        {**payload, "stem": "2. 解方程：x + 2 = 4。", "answer": "x = 2", "reviewed_on": "2026-12-21"},
+    )
+    c1, c2 = r1["card_id"], r2["card_id"]
+
+    _, meta_before, _ = _http(f"{base}/api/meta")
+    assert meta_before["stats"]["last_review_batch"] is None
+    _, cards_before, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    before_by_id = {c["id"]: c for c in cards_before["cards"]}
+    assert before_by_id[c1]["due_date"] == "2026-12-20" and before_by_id[c1]["mastery"] == 0
+
+    # 提交批量对错 → 返回 batch_id，meta 可查到最近批次
+    status, result, _ = _http(
+        f"{base}/api/reviews/batch", "POST",
+        {"reviewed_on": "2026-12-25", "entries": [
+            {"card_id": c1, "grade": "correct"},
+            {"card_id": c2, "grade": "incorrect"},
+        ]},
+    )
+    assert status == 200 and result["ok"] is True and isinstance(result["batch_id"], int)
+    batch_id = result["batch_id"]
+    _, meta_after, _ = _http(f"{base}/api/meta")
+    assert meta_after["stats"]["last_review_batch"] == {
+        "id": batch_id,
+        "reviewed_on": "2026-12-25",
+        "paper_id": None,
+        "entry_count": 2,
+        "created_at": meta_after["stats"]["last_review_batch"]["created_at"],
+    }
+    _, cards_graded, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    graded_by_id = {c["id"]: c for c in cards_graded["cards"]}
+    assert graded_by_id[c1]["due_date"] == "2026-12-26" and graded_by_id[c1]["mastery"] == 47
+    assert graded_by_id[c2]["mastery"] == 15 and graded_by_id[c2]["lapses"] == 1
+    assert graded_by_id[c1]["total_reviews"] == 1 and graded_by_id[c2]["total_reviews"] == 1
+
+    # 撤销最近一次批量录入 → 卡片调度状态与掌握度回到提交前，队列恢复
+    status, undo, _ = _http(f"{base}/api/reviews/undo-last", "POST", {})
+    assert status == 200 and undo["ok"] is True
+    assert undo["batch_id"] == batch_id and undo["reviewed_on"] == "2026-12-25"
+    assert undo["card_ids"] == [c1, c2] and undo["restored_count"] == 2
+    _, cards_restored, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    restored_by_id = {c["id"]: c for c in cards_restored["cards"]}
+    for card_id in (c1, c2):
+        assert restored_by_id[card_id]["due_date"] == before_by_id[card_id]["due_date"]
+        assert restored_by_id[card_id]["mastery"] == before_by_id[card_id]["mastery"]
+        assert restored_by_id[card_id]["total_reviews"] == 0
+        assert restored_by_id[card_id]["last_grade"] is None
+    _, meta_restored, _ = _http(f"{base}/api/meta")
+    assert meta_restored["stats"]["last_review_batch"] is None
+    status, queue, _ = _http(f"{base}/api/queue?class_id={class_id}&as_of=2026-12-25")
+    assert status == 200 and sorted(item["card_id"] for item in queue["items"]) == sorted([c1, c2])
+
+    # 同一批不能重复撤销；无新提交时再撤销返回 400
+    status, error, _ = _http(f"{base}/api/reviews/undo-last", "POST", {})
+    assert status == 400 and "已经撤销" in error["error"]
+    status, _, _ = _http(
+        f"{base}/api/reviews/batch", "POST",
+        {"reviewed_on": "2026-12-26", "entries": [{"card_id": c1, "grade": "correct"}]},
+    )
+    assert status == 200
+    from wengu.scheduler.service import record_review
+
+    # 之后该卡又有单条复习记录 → 该批拒绝撤销且数据保持不变
+    record_review(web_server.conn, c1, "incorrect", "2026-12-27")
+    status, error, _ = _http(f"{base}/api/reviews/undo-last", "POST", {})
+    assert status == 400 and "更新的复习记录" in error["error"]
+    _, meta_guard, _ = _http(f"{base}/api/meta")
+    assert meta_guard["stats"]["last_review_batch"] is not None
+
+
 def test_malformed_json_and_page_error_paths(web_server):
     base = web_server.base
     request = urllib.request.Request(

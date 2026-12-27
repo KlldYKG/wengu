@@ -216,7 +216,7 @@ def seed_demo(conn, *, as_of: str = "2026-12-25", label_pack_path: str | Path | 
 
     reviews_created = 0
     for review_iso in sorted(events_by_date):
-        outcomes = grade_batch(conn, events_by_date[review_iso], review_iso)
+        outcomes = grade_batch(conn, events_by_date[review_iso], review_iso, track_batch=False)
         reviews_created += len(outcomes)
 
     return {

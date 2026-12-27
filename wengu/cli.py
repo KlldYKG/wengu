@@ -38,7 +38,7 @@ from .pipeline.intake import intake_scan
 from .pipeline.metrics import evaluate_corpora
 from .print.service import generate_common_paper, generate_personal_paper, generate_weekly_pack
 from .reports.knowledge import generate_class_report
-from .scheduler.service import due_queue, grade_batch
+from .scheduler.service import due_queue, grade_batch, undo_last_grade_batch
 from .scheduler.simulation import run_semester_simulation
 
 
@@ -381,8 +381,16 @@ def cmd_export(args: argparse.Namespace) -> int:
 def cmd_grade(args: argparse.Namespace) -> int:
     _, conn = _open(args)
     try:
+        if args.undo_last:
+            result = undo_last_grade_batch(conn)
+            card_list = "、".join(f"#{card_id}" for card_id in result.card_ids)
+            print(
+                f"已撤销最近一次批量录入（批次 #{result.batch_id}，复习日期 {result.reviewed_on}，"
+                f"共 {result.restored_count} 张卡）：卡片 {card_list} 的调度状态已恢复，该批复习记录已删除。"
+            )
+            return 0
         entries: list[tuple[int, str]] = []
-        for raw in args.set.split(","):
+        for raw in (args.set or "").split(","):
             item = raw.strip()
             if not item:
                 continue
@@ -702,8 +710,10 @@ def build_parser() -> argparse.ArgumentParser:
     edit_scope.add_argument("--student", type=int, help="改为某学生的个人错题（学生 id）")
     p_ce.set_defaults(func=cmd_cards_edit)
 
-    p_grade = sub.add_parser("grade", help="批量录入复习结果（答对/答错）")
-    p_grade.add_argument("--set", required=True, help='形如 "1=correct,2=incorrect" 或 "1=对,2=错"')
+    p_grade = sub.add_parser("grade", help="批量录入复习结果（对/错），或撤销最近一次批量录入")
+    grade_action = p_grade.add_mutually_exclusive_group(required=True)
+    grade_action.add_argument("--set", help='形如 "1=correct,2=incorrect" 或 "1=对,2=错"')
+    grade_action.add_argument("--undo-last", action="store_true", help="撤销最近一次批量录入（恢复调度状态并删除该批复习记录）")
     p_grade.add_argument("--date", default=today_iso(), help="复习日期 YYYY-MM-DD（默认今天）")
     p_grade.add_argument("--paper-id", type=int, help="关联的试卷记录 id（可选）")
     p_grade.set_defaults(func=cmd_grade)
