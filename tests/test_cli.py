@@ -216,6 +216,164 @@ def test_demo_command_creates_all_artifacts(tmp_path: Path, capsys):
     assert (out_dir / "DEMO_SUMMARY.md").exists()
 
 
+def test_cards_edit_and_drafts_undo_commands(tmp_path: Path, capsys, corpora_dir: Path):
+    home = tmp_path / "home"
+    assert main(["--home", str(home), "init"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "class", "create", "--name", "一班"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "class", "create", "--name", "二班"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "student", "add", "--class-id", "1", "--name", "张三"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "student", "add", "--class-id", "2", "--name", "外班同学"]) == 0
+    capsys.readouterr()
+
+    page = corpora_dir / "scans" / "sample_chinese_01.png"
+    code, out, err = _run(
+        capsys, ["--home", str(home), "intake", str(page), "--class-id", "1", "--ocr", "sidecar"]
+    )
+    assert code == 0 and "切出 5 块" in out, err
+    assert main(["--home", str(home), "drafts", "confirm", "1", "--stem", "第 1 题题干", "--answer", "答案一",
+                 "--cause", "knowledge_gap", "--point", "语文/古诗文/古诗文默写", "--difficulty", "2",
+                 "--date", "2026-12-20"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "drafts", "confirm", "2", "--stem", "第 2 题题干", "--answer", "答案二",
+                 "--cause", "misread", "--date", "2026-12-21"]) == 0
+    capsys.readouterr()
+
+    # 编辑卡片内容字段
+    code, out, err = _run(
+        capsys,
+        ["--home", str(home), "cards", "edit", "--id", "1", "--stem", "改后的题干", "--answer", "改后的答案",
+         "--analysis", "补充解析", "--cause", "calculation", "--difficulty", "5", "--clear-points"],
+    )
+    assert code == 0 and "卡片 #1 已更新" in out and "错因=计算错误" in out and "难度=5" in out, err
+    assert "知识点=未标注知识点" in out
+    code, out, _ = _run(
+        capsys,
+        ["--home", str(home), "cards", "edit", "--id", "1", "--point", "英语/语法/一般现在时"],
+    )
+    assert code == 0 and "知识点=英语/语法/一般现在时" in out
+    # 修改归属：个人 ↔ 班级共性；跨班学生被拒绝
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--student", "1"])
+    assert code == 0 and "归属=学生 #1" in out
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--student", "2"])
+    assert code == 2 and "不属于该班级" in err
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--common"])
+    assert code == 0 and "归属=班级共性" in out
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    cards = json.loads(out)
+    edited = next(c for c in cards if c["id"] == 1)
+    assert edited["stem"] == "改后的题干" and edited["answer"] == "改后的答案"
+    assert edited["analysis"] == "补充解析" and edited["difficulty"] == 5
+    assert edited["cause"] == "calculation" and edited["primary_point_path"] == "英语/语法/一般现在时"
+    assert edited["student_id"] is None
+
+    # 参数与数据校验
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1"])
+    assert code == 2 and "至少指定一个" in err
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--point", "数学/数与代数/有理数运算", "--clear-points"])
+    assert code == 2 and "不能同时使用" in err
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--cause", "lazy"])
+    assert code == 2 and "未知错因" in err
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--difficulty", "9"])
+    assert code == 2 and "难度" in err
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "1", "--point", "不存在的知识点"])
+    assert code == 2 and "找不到知识点" in err
+    code, out, err = _run(capsys, ["--home", str(home), "cards", "edit", "--id", "999", "--stem", "x"])
+    assert code == 2 and "错题卡片不存在" in err
+
+    # 撤销最近一次确认：草稿 #2 恢复待校对，卡片 #2 被删除
+    code, out, err = _run(capsys, ["--home", str(home), "drafts", "undo"])
+    assert code == 0 and "已撤销最近一次确认" in out and "草稿 #2" in out and "卡片 #2 已删除" in out, err
+    code, out, _ = _run(capsys, ["--home", str(home), "drafts", "list"])
+    assert "共 4 条" in out
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    assert [c["id"] for c in json.loads(out)] == [1]
+
+    # 按 id 撤销草稿 #1；重复撤销报错；无可撤销时报错
+    code, out, err = _run(capsys, ["--home", str(home), "drafts", "undo", "1"])
+    assert code == 0 and "已撤销草稿 #1 的确认" in out and "卡片 #1 已删除" in out, err
+    code, out, _ = _run(capsys, ["--home", str(home), "drafts", "list"])
+    assert "共 5 条" in out
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    assert json.loads(out) == []
+    code, out, err = _run(capsys, ["--home", str(home), "drafts", "undo", "1"])
+    assert code == 2 and "不是已确认状态" in err
+    code, out, err = _run(capsys, ["--home", str(home), "drafts", "undo"])
+    assert code == 2 and "没有可撤销" in err
+
+    # 已有复习记录的卡片不可撤销
+    assert main(["--home", str(home), "drafts", "confirm", "3", "--stem", "第 3 题题干", "--answer", "答案三",
+                 "--cause", "expression", "--date", "2026-12-22"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(home), "grade", "--set", "3=correct", "--date", "2026-12-25"]) == 0
+    capsys.readouterr()
+    code, out, err = _run(capsys, ["--home", str(home), "drafts", "undo", "3"])
+    assert code == 2 and "已有复习记录" in err
+
+
+def test_backup_restore_and_export_commands(tmp_path: Path, capsys):
+    home = tmp_path / "home"
+    out_dir = tmp_path / "out"
+    assert main(["--home", str(home), "seed-demo", "--date", "2026-12-25"]) == 0
+    capsys.readouterr()
+
+    # 备份
+    backup_dir = tmp_path / "bk"
+    code, out, err = _run(capsys, ["--home", str(home), "backup", "--out", str(backup_dir), "--name", "full"])
+    assert code == 0 and "备份完成" in out and "完整性校验 ok" in out and "错题卡片 24" in out, err
+    backup_file = backup_dir / "full.db"
+    assert backup_file.exists() and backup_file.stat().st_size > 0
+    code, out, err = _run(capsys, ["--home", str(home), "backup", "--out", str(backup_dir), "--name", "full"])
+    assert code == 2 and "已存在" in err
+
+    # 改坏数据后恢复：无 --force 拒绝；有 --force 自动备份当前数据并恢复
+    assert main(["--home", str(home), "cards", "edit", "--id", "1", "--stem", "被改坏的题干"]) == 0
+    capsys.readouterr()
+    code, out, err = _run(capsys, ["--home", str(home), "restore", str(backup_file)])
+    assert code == 2 and "--force" in err
+    code, out, err = _run(capsys, ["--home", str(home), "restore", str(backup_file), "--force"])
+    assert code == 0 and "恢复完成" in out and "覆盖前已自动备份原数据库" in out, err
+    assert "错题卡片 24" in out
+    safety_backups = list((home / "backups").glob("wengu_backup_*.db"))
+    assert len(safety_backups) == 1
+    code, out, _ = _run(capsys, ["--home", str(home), "cards", "list", "--class-id", "1", "--json"])
+    restored = {c["id"]: c for c in json.loads(out)}
+    assert restored[1]["stem"] != "被改坏的题干"
+
+    # 导出 JSON
+    json_dir = out_dir / "json"
+    code, out, err = _run(
+        capsys, ["--home", str(home), "export", "--class-id", "1", "--format", "json", "--out", str(json_dir)]
+    )
+    assert code == 0 and "导出完成（JSON）" in out and "学生 8 名" in out and "错题卡片 24 张" in out, err
+    payload = json.loads((json_dir / "class1_export.json").read_text(encoding="utf-8"))
+    assert payload["class"]["name"] == "七年级(3)班"
+    assert payload["counts"] == {"students": 8, "cards": 24, "reviews": 48}
+    assert len(payload["reviews"]) == 48
+
+    # 导出 CSV：默认输出到 <home>/exports
+    code, out, err = _run(capsys, ["--home", str(home), "export", "--class-id", "1"])
+    assert code == 0 and "导出完成（CSV）" in out, err
+    cards_csv = home / "exports" / "class1_cards.csv"
+    reviews_csv = home / "exports" / "class1_reviews.csv"
+    assert cards_csv.exists() and reviews_csv.exists()
+    assert cards_csv.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert len(cards_csv.read_text(encoding="utf-8-sig").splitlines()) == 25  # 表头 + 24 张卡片
+
+    # 错误路径
+    code, out, err = _run(capsys, ["--home", str(home), "export", "--class-id", "999"])
+    assert code == 2 and "班级不存在" in err
+    code, out, err = _run(capsys, ["--home", str(tmp_path / "fresh"), "backup"])
+    assert code == 2 and "数据库不存在" in err
+    bad_file = tmp_path / "bad.db"
+    bad_file.write_text("not sqlite", encoding="utf-8")
+    code, out, err = _run(capsys, ["--home", str(home), "restore", str(bad_file), "--force"])
+    assert code == 2 and "不是有效的 SQLite" in err
+
+
 def test_module_entrypoint_via_subprocess(project_root: Path):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"

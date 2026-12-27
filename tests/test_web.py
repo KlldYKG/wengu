@@ -219,6 +219,153 @@ def test_draft_queue_image_confirm_validation_and_reject(web_server):
     assert status == 400
 
 
+def test_card_update_and_undo_confirm_api(web_server):
+    base = web_server.base
+    class_id = web_server.classroom["class_id"]
+    point_a = web_server.classroom["points"]["语文/古诗文/古诗文默写"]
+    point_b = web_server.classroom["points"]["数学/数与代数/一元一次方程"]
+    stu_a = web_server.classroom["student_ids"][0]
+
+    status, html, _ = _http(f"{base}/")
+    assert status == 200 and b"card-edit-dialog" in html and b"btn-undo-confirm" in html
+
+    _, pending, _ = _http(f"{base}/api/drafts?status=pending")
+    drafts = pending["drafts"]
+    assert len(drafts) == 5
+    confirm_payload = {
+        "stem": "1. 补写诗句：海内存知己，__________。",
+        "answer": "天涯若比邻",
+        "analysis": "出自王勃《送杜少府之任蜀州》。",
+        "cause": "knowledge_gap",
+        "knowledge_point_ids": [point_a],
+        "difficulty": 2,
+        "student_id": None,
+        "reviewed_on": "2026-12-20",
+    }
+    status, r1, _ = _http(f"{base}/api/drafts/{drafts[0]['id']}/confirm", "POST", confirm_payload)
+    assert status == 200
+    card_id = r1["card_id"]
+    status, r2, _ = _http(
+        f"{base}/api/drafts/{drafts[1]['id']}/confirm", "POST",
+        {**confirm_payload, "stem": "第二题", "reviewed_on": "2026-12-21"},
+    )
+    assert status == 200
+    card2 = r2["card_id"]
+
+    # meta 提供最近确认信息，供“撤销上次确认”按钮使用
+    status, meta, _ = _http(f"{base}/api/meta")
+    assert meta["stats"]["last_confirmed"] == {"draft_id": drafts[1]["id"], "card_id": card2}
+    assert meta["stats"]["pending_drafts"] == 3 and meta["stats"]["active_cards"] == 2
+
+    update_url = f"{base}/api/cards/{card_id}/update"
+    # 非法更新 → 400 且不改变数据
+    invalid = [
+        ({}, "没有可更新"),
+        ({"stem": "   "}, "题干不能为空"),
+        ({"stem": 123}, "stem 必须是字符串"),
+        ({"answer": None}, "answer 必须是字符串"),
+        ({"cause": ""}, "错因"),
+        ({"cause": "lazy"}, "未知错因"),
+        ({"difficulty": "abc"}, "difficulty"),
+        ({"difficulty": 9}, "难度"),
+        ({"knowledge_point_ids": "1"}, "数组"),
+        ({"knowledge_point_ids": [99999]}, "知识点不存在"),
+        ({"student_id": 999}, "学生不存在"),
+    ]
+    for body, message in invalid:
+        status, error, _ = _http(update_url, "POST", body)
+        assert status == 400, body
+        assert message in error["error"], (body, error)
+    status, error, _ = _http(f"{base}/api/cards/99999/update", "POST", {"stem": "x"})
+    assert status == 400 and "错题卡片不存在" in error["error"]
+    _, cards_before, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    unchanged = next(c for c in cards_before["cards"] if c["id"] == card_id)
+    assert unchanged["stem"] == confirm_payload["stem"] and unchanged["difficulty"] == 2
+    assert unchanged["student_id"] is None and unchanged["primary_point_path"] == "语文/古诗文/古诗文默写"
+
+    # 正常更新：内容 + 归属改为个人
+    update_payload = {
+        "stem": "修改后的题干：海内存知己，__________。",
+        "answer": "天涯若比邻（改）",
+        "analysis": "新解析",
+        "cause": "misread",
+        "knowledge_point_ids": [point_b],
+        "difficulty": 5,
+        "student_id": stu_a,
+    }
+    status, result, _ = _http(update_url, "POST", update_payload)
+    assert status == 200 and result == {"ok": True, "card_id": card_id}
+    _, cards_after, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    updated = next(c for c in cards_after["cards"] if c["id"] == card_id)
+    assert updated["stem"] == update_payload["stem"] and updated["answer"] == update_payload["answer"]
+    assert updated["analysis"] == "新解析" and updated["cause"] == "misread"
+    assert updated["cause_label"] == "审题失误"
+    assert updated["difficulty"] == 5 and updated["scope"] == "personal" and updated["student_id"] == stu_a
+    assert updated["primary_point_path"] == "数学/数与代数/一元一次方程"
+    assert updated["due_date"] == "2026-12-20" and updated["total_reviews"] == 0  # 编辑不影响调度状态
+
+    # 只更新部分字段（不传 student_id / knowledge_point_ids）：其余保持不变
+    status, _, _ = _http(update_url, "POST", {"answer": "只改答案"})
+    assert status == 200
+    _, cards_after2, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    partial = next(c for c in cards_after2["cards"] if c["id"] == card_id)
+    assert partial["answer"] == "只改答案" and partial["student_id"] == stu_a
+    assert partial["primary_point_path"] == "数学/数与代数/一元一次方程" and partial["difficulty"] == 5
+
+    # 改为班级共性 + 清空知识点
+    status, _, _ = _http(update_url, "POST", {"student_id": None, "knowledge_point_ids": []})
+    assert status == 200
+    _, cards_after3, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    common = next(c for c in cards_after3["cards"] if c["id"] == card_id)
+    assert common["student_id"] is None and common["scope"] == "common" and common["primary_point_path"] is None
+
+    # 撤销指定草稿：草稿回到 pending、卡片删除、队列计数恢复
+    status, undo_result, _ = _http(f"{base}/api/drafts/{drafts[1]['id']}/undo", "POST", {})
+    assert status == 200 and undo_result["ok"] is True
+    assert undo_result["draft_id"] == drafts[1]["id"] and undo_result["card_id"] == card2
+    assert undo_result["pending_remaining"] == 4
+    _, pending_after, _ = _http(f"{base}/api/drafts?status=pending")
+    assert len(pending_after["drafts"]) == 4
+    assert drafts[1]["id"] in [d["id"] for d in pending_after["drafts"]]
+    _, cards_now, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    assert [c["id"] for c in cards_now["cards"]] == [card_id]
+    _, meta_after, _ = _http(f"{base}/api/meta")
+    assert meta_after["stats"]["last_confirmed"] == {"draft_id": drafts[0]["id"], "card_id": card_id}
+
+    # 无法撤销非法状态
+    status, error, _ = _http(f"{base}/api/drafts/{drafts[2]['id']}/undo", "POST", {})
+    assert status == 400 and "不是已确认状态" in error["error"]
+    status, error, _ = _http(f"{base}/api/drafts/99999/undo", "POST", {})
+    assert status == 400 and "草稿不存在" in error["error"]
+
+    # 撤销最近一次（此时只剩 drafts[0] 的确认）
+    status, undo_last, _ = _http(f"{base}/api/drafts/undo-last", "POST", {})
+    assert status == 200 and undo_last["draft_id"] == drafts[0]["id"] and undo_last["card_id"] == card_id
+    assert undo_last["pending_remaining"] == 5
+    _, cards_empty, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    assert cards_empty["cards"] == []
+    status, error, _ = _http(f"{base}/api/drafts/undo-last", "POST", {})
+    assert status == 400 and "没有可撤销" in error["error"]
+    status, error, _ = _http(f"{base}/api/drafts/undo-last", "POST", {"class_id": "abc"})
+    assert status == 400 and "class_id" in error["error"]
+
+    # 有复习记录的卡片不可撤销（400 且状态不变）
+    status, r3, _ = _http(f"{base}/api/drafts/{drafts[0]['id']}/confirm", "POST", confirm_payload)
+    assert status == 200
+    reviewed_card = r3["card_id"]
+    status, _, _ = _http(
+        f"{base}/api/reviews/batch", "POST",
+        {"reviewed_on": "2026-12-25", "entries": [{"card_id": reviewed_card, "grade": "correct"}]},
+    )
+    assert status == 200
+    status, error, _ = _http(f"{base}/api/drafts/{drafts[0]['id']}/undo", "POST", {})
+    assert status == 400 and "已有复习记录" in error["error"]
+    _, cards_still, _ = _http(f"{base}/api/cards?class_id={class_id}")
+    assert [c["id"] for c in cards_still["cards"]] == [reviewed_card]
+    _, confirmed_drafts, _ = _http(f"{base}/api/drafts?status=confirmed")
+    assert len(confirmed_drafts["drafts"]) == 1
+
+
 def test_reviews_batch_api_is_atomic_and_updates_queue(web_server, tmp_path):
     base = web_server.base
     class_id = web_server.classroom["class_id"]

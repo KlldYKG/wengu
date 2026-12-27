@@ -111,6 +111,7 @@
               <div class="actions">
                 <button type="submit" class="btn primary" id="btn-confirm">确认入库 <kbd>Ctrl</kbd>+<kbd>Enter</kbd></button>
                 <button type="button" class="btn ghost" id="btn-reject">忽略本题</button>
+                <button type="button" class="btn ghost" id="btn-undo-confirm" disabled title="撤销最近一次确认入库：恢复为待校对并删除刚创建的卡片">撤销上次确认</button>
                 <span class="form-msg" id="form-msg" role="status"></span>
               </div>
             </form>
@@ -176,6 +177,61 @@
       </div>
     </section>
   </main>
+
+  <dialog id="card-edit-dialog" class="edit-dialog" aria-labelledby="edit-title">
+    <form id="card-edit-form" autocomplete="off">
+      <div class="dialog-head">
+        <h2 id="edit-title">编辑错题卡片 <span class="muted" id="edit-card-id"></span></h2>
+        <button type="button" class="btn ghost small" id="btn-edit-close">关闭</button>
+      </div>
+      <div class="field">
+        <label for="edit-stem">题干 <span class="req">必填</span></label>
+        <textarea id="edit-stem" rows="3"></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="edit-answer">答案 <span class="req">必填</span></label>
+          <input id="edit-answer" type="text">
+        </div>
+        <div class="field">
+          <label for="edit-point">知识点</label>
+          <select id="edit-point"></select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="edit-cause">错因</label>
+          <select id="edit-cause"></select>
+        </div>
+        <div class="field">
+          <label for="edit-analysis">解析（可选）</label>
+          <input id="edit-analysis" type="text">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>归属</label>
+          <div class="scope-group">
+            <label class="radio-pill"><input type="radio" name="edit-scope" value="common"><span>班级共性错题</span></label>
+            <label class="radio-pill"><input type="radio" name="edit-scope" value="personal"><span>某个学生的个人错题</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="edit-student">学生（仅“个人错题”需要）</label>
+          <select id="edit-student"></select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="edit-difficulty">难度：<b id="edit-difficulty-value">3</b> / 5</label>
+        <input id="edit-difficulty" type="range" min="1" max="5" step="1" value="3">
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn primary" id="btn-edit-save">保存修改</button>
+        <button type="button" class="btn ghost" id="btn-edit-cancel">取消</button>
+        <span class="form-msg" id="edit-msg" role="status"></span>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>

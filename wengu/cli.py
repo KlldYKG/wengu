@@ -19,16 +19,19 @@ from .cards import tags
 from .cards.repository import (
     create_class,
     create_student,
+    get_card,
     get_student,
     list_cards_with_schedule,
     list_classes,
     list_drafts,
     list_students,
+    update_card,
 )
-from .cards.service import confirm_draft, reject_draft
+from .cards.service import confirm_draft, reject_draft, undo_confirm_draft, undo_last_confirm
 from .config import Settings
 from .db import connect, init_db, today_iso
 from .demo import CORPORA_DIR, run_demo, seed_demo
+from .maintenance import backup_database, export_class_data, restore_database
 from .models import GRADE_LABELS
 from .pipeline.contracts import OCREngineUnavailable
 from .pipeline.intake import intake_scan
@@ -247,6 +250,20 @@ def cmd_drafts_reject(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_drafts_undo(args: argparse.Namespace) -> int:
+    _, conn = _open(args)
+    try:
+        if args.draft_id is not None:
+            card_id = undo_confirm_draft(conn, args.draft_id)
+            print(f"已撤销草稿 #{args.draft_id} 的确认：草稿恢复为待校对，卡片 #{card_id} 已删除。")
+        else:
+            draft_id, card_id = undo_last_confirm(conn, class_id=args.class_id)
+            print(f"已撤销最近一次确认：草稿 #{draft_id} 恢复为待校对，卡片 #{card_id} 已删除。")
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_cards_list(args: argparse.Namespace) -> int:
     _, conn = _open(args)
     try:
@@ -268,6 +285,94 @@ def cmd_cards_list(args: argparse.Namespace) -> int:
                 f"#{card['id']:>3} | {owner} | {card['cause_label']} | {mastered} | "
                 f"下次 {card['due_date']} | {_short(card['stem'], 34)}"
             )
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_cards_edit(args: argparse.Namespace) -> int:
+    _, conn = _open(args)
+    try:
+        changes: dict[str, object] = {}
+        if args.stem is not None:
+            changes["stem"] = args.stem
+        if args.answer is not None:
+            changes["answer"] = args.answer
+        if args.analysis is not None:
+            changes["analysis"] = args.analysis
+        if args.cause is not None:
+            changes["cause"] = args.cause
+        if args.difficulty is not None:
+            changes["difficulty"] = args.difficulty
+        if args.point and args.clear_points:
+            raise ValueError("--point 与 --clear-points 不能同时使用")
+        if args.clear_points:
+            changes["knowledge_point_ids"] = []
+        elif args.point:
+            changes["knowledge_point_ids"] = [
+                tags.resolve_point(conn, reference).id for reference in args.point
+            ]
+        if args.common:
+            changes["student_id"] = None
+        elif args.student is not None:
+            changes["student_id"] = args.student
+        if not changes:
+            raise ValueError(
+                "至少指定一个要修改的字段（--stem / --answer / --analysis / --cause / --difficulty / "
+                "--point / --clear-points / --student / --common）"
+            )
+        with conn:
+            update_card(conn, args.card_id, **changes)
+        card = get_card(conn, args.card_id)
+        owner = "班级共性" if card.student_id is None else f"学生 #{card.student_id}"
+        point_text = card.primary_point.path if card.primary_point else "未标注知识点"
+        print(
+            f"卡片 #{card.id} 已更新：归属={owner} · 错因={card.cause.label} · 难度={card.difficulty} · "
+            f"知识点={point_text} · 题干={_short(card.stem, 30)}"
+        )
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    settings = _settings(args)
+    report = backup_database(settings, out_dir=args.out, name=args.name)
+    counts = report["counts"]
+    print(f"备份完成：{report['path']}（{report['size_bytes']} 字节，完整性校验 {report['integrity']}）")
+    print(
+        f"  记录数：班级 {counts['classes']} · 学生 {counts['students']} · "
+        f"错题卡片 {counts['cards']} · 复习记录 {counts['reviews']}"
+    )
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    settings = _settings(args)
+    report = restore_database(settings, args.backup_file, force=args.force)
+    counts = report["counts"]
+    print(f"恢复完成：{report['path']}（完整性校验 {report['integrity']}）")
+    if report.get("safety_backup"):
+        print(f"  覆盖前已自动备份原数据库：{report['safety_backup']}")
+    print(
+        f"  记录数：班级 {counts['classes']} · 学生 {counts['students']} · "
+        f"错题卡片 {counts['cards']} · 复习记录 {counts['reviews']}"
+    )
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    settings, conn = _open(args)
+    try:
+        out_dir = args.out or (settings.home / "exports")
+        report = export_class_data(conn, args.class_id, out_dir=out_dir, fmt=args.format)
+        counts = report["counts"]
+        print(
+            f"导出完成（{report['format'].upper()}）：学生 {counts['students']} 名 · "
+            f"错题卡片 {counts['cards']} 张 · 复习记录 {counts['reviews']} 条"
+        )
+        for file_path in report["files"]:
+            print(f"  已写入：{file_path}")
     finally:
         conn.close()
     return 0
@@ -569,6 +674,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dr.add_argument("draft_id", type=int)
     p_dr.set_defaults(func=cmd_drafts_reject)
 
+    p_du = drafts_sub.add_parser("undo", help="撤销已确认草稿（恢复待校对并删除刚创建的卡片）")
+    p_du.add_argument("draft_id", nargs="?", type=int, help="草稿 id；不填则撤销最近一次确认")
+    p_du.add_argument("--class-id", type=int, help="未指定草稿 id 时，只在该班级内查找最近一次确认")
+    p_du.set_defaults(func=cmd_drafts_undo)
+
     p_cards = sub.add_parser("cards", help="错题卡片管理")
     cards_sub = p_cards.add_subparsers(dest="cards_command", metavar="<操作>")
     p_cl = cards_sub.add_parser("list", help="列出卡片与调度摘要")
@@ -577,6 +687,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_cl.add_argument("--student-id", type=int)
     p_cl.add_argument("--json", action="store_true", help="输出 JSON")
     p_cl.set_defaults(func=cmd_cards_list)
+
+    p_ce = cards_sub.add_parser("edit", help="修改已入库卡片的题干、答案、错因、难度、知识点或归属")
+    p_ce.add_argument("--id", dest="card_id", type=int, required=True, help="卡片 id")
+    p_ce.add_argument("--stem", help="新题干")
+    p_ce.add_argument("--answer", help="新答案")
+    p_ce.add_argument("--analysis", help="新解析（传空字符串可清空）")
+    p_ce.add_argument("--cause", help="新错因：knowledge_gap / misread / calculation / expression")
+    p_ce.add_argument("--difficulty", type=int, help="新难度 1~5")
+    p_ce.add_argument("--point", action="append", help="替换知识点（路径或 id，可重复指定，第一个为主知识点）")
+    p_ce.add_argument("--clear-points", action="store_true", help="清空知识点标注")
+    edit_scope = p_ce.add_mutually_exclusive_group()
+    edit_scope.add_argument("--common", action="store_true", help="改为班级共性错题")
+    edit_scope.add_argument("--student", type=int, help="改为某学生的个人错题（学生 id）")
+    p_ce.set_defaults(func=cmd_cards_edit)
 
     p_grade = sub.add_parser("grade", help="批量录入复习结果（答对/答错）")
     p_grade.add_argument("--set", required=True, help='形如 "1=correct,2=incorrect" 或 "1=对,2=错"')
@@ -619,6 +743,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--start", help="复习记录统计起始日期（可选）")
     p_rc.add_argument("--out", help="输出目录（默认 <home>/reports）")
     p_rc.set_defaults(func=cmd_report_class)
+
+    p_backup = sub.add_parser("backup", help="备份当前数据库（一致性快照 + 完整性校验）")
+    p_backup.add_argument("--out", help="备份输出目录（默认 <home>/backups）")
+    p_backup.add_argument("--name", help="备份文件名（默认 wengu_backup_<时间戳>.db；不能包含路径）")
+    p_backup.set_defaults(func=cmd_backup)
+
+    p_restore = sub.add_parser("restore", help="从备份文件恢复数据库（覆盖前自动备份当前数据库）")
+    p_restore.add_argument("backup_file", help="备份文件路径")
+    p_restore.add_argument("--force", action="store_true", help="目标数据库已存在时允许覆盖")
+    p_restore.set_defaults(func=cmd_restore)
+
+    p_export = sub.add_parser("export", help="导出班级错题数据（JSON 或 CSV）")
+    p_export.add_argument("--class-id", type=int, required=True)
+    p_export.add_argument(
+        "--format", choices=["json", "csv"], default="csv", help="导出格式（默认 csv，Excel 可直接打开）"
+    )
+    p_export.add_argument("--out", help="输出目录（默认 <home>/exports）")
+    p_export.set_defaults(func=cmd_export)
 
     p_eval = sub.add_parser("eval-corpora", help="运行语料库切题/OCR 指标评估")
     p_eval.add_argument("--corpora", help="语料库目录（默认项目 corpora/）")

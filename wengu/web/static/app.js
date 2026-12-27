@@ -12,6 +12,7 @@
     marks: new Map(),
     tab: "review",
     submitting: false,
+    editingCardId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -100,6 +101,13 @@
 
     renderCauseOptions();
     renderKnowledgeOptions();
+
+    const lastConfirmed = state.meta.stats.last_confirmed;
+    const undoBtn = $("btn-undo-confirm");
+    undoBtn.disabled = !lastConfirmed;
+    undoBtn.title = lastConfirmed
+      ? `撤销最近一次确认：草稿 #${lastConfirmed.draft_id} → 卡片 #${lastConfirmed.card_id}`
+      : "暂无可撤销的确认记录";
   }
 
   function renderCauseOptions() {
@@ -112,19 +120,22 @@
           )}"><span>${esc(cause.label)}</span></label>`
       )
       .join("");
+    $("edit-cause").innerHTML = state.meta.causes
+      .map((cause) => `<option value="${esc(cause.value)}">${esc(cause.label)}</option>`)
+      .join("");
   }
 
   function renderKnowledgeOptions() {
-    const select = $("f-point");
     const options = ['<option value="">（暂不标注知识点）</option>'];
     for (const point of state.meta.knowledge_points) {
       options.push(`<option value="${point.id}">${esc(point.path)}</option>`);
     }
-    select.innerHTML = options.join("");
+    const html = options.join("");
+    $("f-point").innerHTML = html;
+    $("edit-point").innerHTML = html;
   }
 
-  function renderStudentOptions(classId) {
-    const select = $("f-student");
+  function renderStudentOptionsInto(select, classId) {
     const cls = classById(classId);
     const students = cls ? cls.students : [];
     select.innerHTML =
@@ -132,6 +143,10 @@
       students
         .map((s) => `<option value="${s.id}">${esc(s.name)}${s.student_no ? "（" + esc(s.student_no) + "）" : ""}</option>`)
         .join("");
+  }
+
+  function renderStudentOptions(classId) {
+    renderStudentOptionsInto($("f-student"), classId);
   }
 
   // ------------------------------------------------------------------
@@ -335,6 +350,37 @@
     }
   }
 
+  async function onUndoConfirmClick() {
+    if (state.submitting) return;
+    const last = state.meta && state.meta.stats.last_confirmed;
+    if (!last) {
+      toast("没有可撤销的确认记录");
+      return;
+    }
+    if (
+      !window.confirm(
+        `撤销最近一次确认？卡片 #${last.card_id} 将被删除，草稿 #${last.draft_id} 回到待校对队列。`
+      )
+    ) {
+      return;
+    }
+    state.submitting = true;
+    $("btn-undo-confirm").disabled = true;
+    try {
+      const result = await api("/api/drafts/undo-last", { method: "POST", body: {} });
+      toast(`已撤销确认：卡片 #${result.card_id} 已删除，草稿已回到待校对`);
+      state.currentDraftId = null;
+      await refreshMeta();
+      await loadDrafts(result.draft_id);
+      await loadCards();
+    } catch (err) {
+      toast(`撤销失败：${err.message}`);
+      await refreshMeta();
+    } finally {
+      state.submitting = false;
+    }
+  }
+
   // ------------------------------------------------------------------
   // 批量录入对错
   // ------------------------------------------------------------------
@@ -405,10 +451,12 @@
             <button type="button" class="mark-btn correct" data-mark="correct">对</button>
             <button type="button" class="mark-btn incorrect" data-mark="incorrect">错</button>
           </div>
+          <button type="button" class="edit-card-btn" title="编辑这张卡片的题干、答案、知识点或归属">编辑</button>
         </td>`;
       tr.querySelectorAll(".mark-btn").forEach((btn) => {
         btn.addEventListener("click", () => setMark(card.id, btn.dataset.mark));
       });
+      tr.querySelector(".edit-card-btn").addEventListener("click", () => openCardEdit(card));
       tbody.appendChild(tr);
       updateRowMark(card.id);
     }
@@ -489,6 +537,117 @@
   }
 
   // ------------------------------------------------------------------
+  // 编辑错题卡片（弹层）
+  // ------------------------------------------------------------------
+  function syncEditStudentSelect() {
+    const personal = document.querySelector('input[name="edit-scope"]:checked').value === "personal";
+    const select = $("edit-student");
+    select.disabled = !personal;
+    if (!personal) select.value = "";
+  }
+
+  function setEditMessage(message, kind) {
+    const el = $("edit-msg");
+    el.textContent = message || "";
+    el.className = "form-msg" + (kind ? " " + kind : "");
+  }
+
+  function openCardEdit(card) {
+    state.editingCardId = card.id;
+    $("edit-card-id").textContent = `#${card.id}`;
+    $("edit-stem").value = card.stem || "";
+    $("edit-answer").value = card.answer || "";
+    $("edit-analysis").value = card.analysis || "";
+    $("edit-cause").value = card.cause || "";
+    const pointId =
+      card.knowledge_points && card.knowledge_points.length
+        ? String(card.knowledge_points[0].point_id)
+        : "";
+    const pointSelect = $("edit-point");
+    pointSelect.value = Array.from(pointSelect.options).some((opt) => opt.value === pointId) ? pointId : "";
+    const difficulty = card.difficulty || 3;
+    $("edit-difficulty").value = String(difficulty);
+    $("edit-difficulty-value").textContent = String(difficulty);
+    renderStudentOptionsInto($("edit-student"), card.class_id);
+    const personal = card.scope === "personal";
+    document.querySelector('input[name="edit-scope"][value="personal"]').checked = personal;
+    document.querySelector('input[name="edit-scope"][value="common"]').checked = !personal;
+    syncEditStudentSelect();
+    if (personal && card.student_id != null) $("edit-student").value = String(card.student_id);
+    setEditMessage("", "");
+    const dialog = $("card-edit-dialog");
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    $("edit-stem").focus();
+  }
+
+  function closeCardEdit() {
+    const dialog = $("card-edit-dialog");
+    if (typeof dialog.close === "function" && dialog.open) dialog.close();
+    else dialog.removeAttribute("open");
+    state.editingCardId = null;
+  }
+
+  async function onEditSubmit(event) {
+    event.preventDefault();
+    if (state.editingCardId == null) return;
+    const cardId = state.editingCardId;
+    const stem = $("edit-stem").value.trim();
+    const answer = $("edit-answer").value.trim();
+    const analysis = $("edit-analysis").value.trim();
+    const cause = $("edit-cause").value;
+    const pointValue = $("edit-point").value;
+    const difficulty = parseInt($("edit-difficulty").value, 10);
+    const scope = document.querySelector('input[name="edit-scope"]:checked').value;
+    const studentValue = $("edit-student").value;
+    if (!stem) {
+      setEditMessage("题干不能为空。", "error");
+      $("edit-stem").focus();
+      return;
+    }
+    if (!answer) {
+      setEditMessage("答案不能为空。", "error");
+      $("edit-answer").focus();
+      return;
+    }
+    if (!cause) {
+      setEditMessage("请选择错因。", "error");
+      return;
+    }
+    if (scope === "personal" && !studentValue) {
+      setEditMessage("已选“个人错题”，请选择是哪位学生。", "error");
+      $("edit-student").focus();
+      return;
+    }
+    const payload = {
+      stem: stem,
+      answer: answer,
+      analysis: analysis,
+      cause: cause,
+      knowledge_point_ids: pointValue ? [parseInt(pointValue, 10)] : [],
+      difficulty: difficulty,
+      student_id: scope === "personal" ? parseInt(studentValue, 10) : null,
+    };
+    const button = $("btn-edit-save");
+    button.disabled = true;
+    setEditMessage("正在保存…", "");
+    try {
+      await api(`/api/cards/${cardId}/update`, { method: "POST", body: payload });
+      closeCardEdit();
+      toast(`卡片 #${cardId} 已更新`);
+      await refreshMeta();
+      await loadCards();
+    } catch (err) {
+      setEditMessage(err.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------
   // 标签页与事件绑定
   // ------------------------------------------------------------------
   function switchTab(tab) {
@@ -511,6 +670,23 @@
     });
     $("review-form").addEventListener("submit", onConfirmSubmit);
     $("btn-reject").addEventListener("click", onRejectClick);
+    $("btn-undo-confirm").addEventListener("click", onUndoConfirmClick);
+    $("card-edit-form").addEventListener("submit", onEditSubmit);
+    $("btn-edit-close").addEventListener("click", closeCardEdit);
+    $("btn-edit-cancel").addEventListener("click", closeCardEdit);
+    const editDialog = $("card-edit-dialog");
+    editDialog.addEventListener("close", () => {
+      state.editingCardId = null;
+    });
+    editDialog.addEventListener("click", (event) => {
+      if (event.target === editDialog) closeCardEdit();
+    });
+    document.querySelectorAll('input[name="edit-scope"]').forEach((radio) => {
+      radio.addEventListener("change", syncEditStudentSelect);
+    });
+    $("edit-difficulty").addEventListener("input", () => {
+      $("edit-difficulty-value").textContent = $("edit-difficulty").value;
+    });
     document.querySelectorAll('input[name="scope"]').forEach((radio) => {
       radio.addEventListener("change", syncStudentSelect);
     });

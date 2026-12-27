@@ -156,6 +156,7 @@ class Card:
     created_at: str
     updated_at: str
     knowledge_points: tuple[CardKnowledgePoint, ...] = field(default_factory=tuple)
+    source_draft_id: int | None = None
 
     @property
     def primary_point(self) -> CardKnowledgePoint | None:

@@ -8,8 +8,15 @@ import pytest
 
 from wengu.cards import repository as repo
 from wengu.cards import tags
-from wengu.cards.service import confirm_draft, next_pending_draft, reject_draft
+from wengu.cards.service import (
+    confirm_draft,
+    next_pending_draft,
+    reject_draft,
+    undo_confirm_draft,
+    undo_last_confirm,
+)
 from wengu.models import DraftStatus
+from wengu.scheduler.service import grade_batch
 
 
 def _insert_draft(conn, class_id: int, *, text: str = "1. 计算：1 + 1 = ______。", region_index: int = 0):
@@ -370,3 +377,139 @@ def test_reject_draft_and_pending_helpers(conn, classroom):
         reject_draft(conn, draft1)
     with pytest.raises(ValueError, match="草稿不存在"):
         repo.get_draft(conn, 99999)
+
+
+def test_update_card_can_change_scope_with_validation(conn, classroom):
+    class_id = classroom["class_id"]
+    stu_a, stu_b = classroom["student_ids"]
+    point_id = classroom["points"]["数学/数与代数/有理数运算"]
+    with conn:
+        other_class = repo.create_class(conn, "其他班")
+        other_student = repo.create_student(conn, other_class, "外班学生")
+        card_id = repo.create_card(
+            conn, class_id=class_id, stem="归属测试", answer="A", cause="calculation",
+            knowledge_point_ids=[point_id], created_on="2026-12-10",
+        )
+
+    with conn:
+        repo.update_card(conn, card_id, student_id=stu_a)
+    card = repo.get_card(conn, card_id)
+    assert card.student_id == stu_a and card.scope == "personal"
+    assert [kp.point_id for kp in card.knowledge_points] == [point_id]  # 其余字段不受影响
+
+    with pytest.raises(ValueError, match="不属于该班级"):
+        with conn:
+            repo.update_card(conn, card_id, student_id=other_student)
+    assert repo.get_card(conn, card_id).student_id == stu_a
+
+    with pytest.raises(ValueError, match="学生不存在"):
+        with conn:
+            repo.update_card(conn, card_id, student_id=99999)
+
+    with conn:
+        repo.update_card(conn, card_id, student_id=None)
+    assert repo.get_card(conn, card_id).student_id is None
+    assert repo.get_card(conn, card_id).scope == "common"
+
+    # 不传 student_id 时不改变归属
+    with conn:
+        repo.update_card(conn, card_id, student_id=stu_b)
+        repo.update_card(conn, card_id, stem="只改题干")
+    card = repo.get_card(conn, card_id)
+    assert card.student_id == stu_b and card.stem == "只改题干"
+
+
+def test_undo_confirm_draft_restores_pending_and_deletes_card(conn, classroom):
+    class_id = classroom["class_id"]
+    stu_a = classroom["student_ids"][0]
+    point_id = classroom["points"]["数学/数与代数/一元一次方程"]
+    _, draft_id = _insert_draft(conn, class_id, text="1. 解方程：x + 1 = 2。")
+    card_id = confirm_draft(
+        conn, draft_id, stem="1. 解方程：x + 1 = 2。", answer="x = 1", cause="calculation",
+        knowledge_point_ids=[point_id], student_id=stu_a, reviewed_on="2026-12-21",
+    )
+    assert repo.get_draft(conn, draft_id).status is DraftStatus.CONFIRMED
+    assert repo.count_drafts(conn) == 0
+    assert repo.get_last_confirmed_draft(conn).id == draft_id
+
+    undone_card = undo_confirm_draft(conn, draft_id)
+    assert undone_card == card_id
+    restored = repo.get_draft(conn, draft_id)
+    assert restored.status is DraftStatus.PENDING
+    assert restored.confirmed_card_id is None
+    assert repo.count_drafts(conn) == 1
+    assert conn.execute("SELECT COUNT(*) FROM cards WHERE id = ?", (card_id,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM schedules WHERE card_id = ?", (card_id,)).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM card_knowledge_points WHERE card_id = ?", (card_id,)
+    ).fetchone()[0] == 0
+    assert repo.get_last_confirmed_draft(conn) is None
+    assert [item.id for item in repo.list_cards(conn, class_id=class_id)] == []
+
+    # 撤销后可重新校对入库
+    new_card_id = confirm_draft(
+        conn, draft_id, stem="1. 解方程：x + 1 = 2。", answer="x = 1", cause="calculation",
+        knowledge_point_ids=[point_id], reviewed_on="2026-12-22",
+    )
+    assert new_card_id != card_id
+    assert repo.get_draft(conn, draft_id).status is DraftStatus.CONFIRMED
+    assert repo.get_card(conn, new_card_id).source_draft_id == draft_id
+
+
+def test_undo_confirm_guards_and_undo_last(conn, classroom):
+    class_id = classroom["class_id"]
+    _, draft1 = _insert_draft(conn, class_id, region_index=0)
+    _, draft2 = _insert_draft(conn, class_id, region_index=1)
+    _, draft3 = _insert_draft(conn, class_id, region_index=2)
+    _, draft4 = _insert_draft(conn, class_id, region_index=3)
+
+    with pytest.raises(ValueError, match="没有可撤销"):
+        undo_last_confirm(conn)
+    with pytest.raises(ValueError, match="不是已确认状态"):
+        undo_confirm_draft(conn, draft1)
+    with pytest.raises(ValueError, match="草稿不存在"):
+        undo_confirm_draft(conn, 99999)
+
+    card1 = confirm_draft(conn, draft1, stem="题一", answer="A", cause="calculation", reviewed_on="2026-12-20")
+    card2 = confirm_draft(conn, draft2, stem="题二", answer="B", cause="calculation", reviewed_on="2026-12-21")
+    card3 = confirm_draft(conn, draft3, stem="题三", answer="C", cause="calculation", reviewed_on="2026-12-21")
+    card4 = confirm_draft(conn, draft4, stem="题四", answer="D", cause="calculation", reviewed_on="2026-12-22")
+
+    # 最近一次确认：按 reviewed_at、id 倒序 → draft4
+    assert repo.get_last_confirmed_draft(conn).id == draft4
+    undone_draft, undone_card = undo_last_confirm(conn)
+    assert (undone_draft, undone_card) == (draft4, card4)
+    assert repo.get_draft(conn, draft4).status is DraftStatus.PENDING
+
+    # 有复习记录的卡片不可撤销，且失败不改变任何状态
+    grade_batch(conn, [(card2, "correct")], "2026-12-25")
+    with pytest.raises(ValueError, match="已有复习记录"):
+        undo_confirm_draft(conn, draft2)
+    assert repo.get_draft(conn, draft2).status is DraftStatus.CONFIRMED
+    assert repo.get_card(conn, card2).status == "active"
+
+    # 已用于组卷的卡片不可撤销
+    with conn:
+        repo.save_paper(
+            conn, class_id=class_id, kind="common", student_id=None, title="共性卷",
+            paper_date="2026-12-25", card_ids=[card3], pdf_path="paper.pdf",
+        )
+    with pytest.raises(ValueError, match="已用于组卷"):
+        undo_confirm_draft(conn, draft3)
+    assert repo.get_draft(conn, draft3).status is DraftStatus.CONFIRMED
+    assert repo.get_card(conn, card3).id == card3
+
+    # 已归档卡片不可撤销
+    with conn:
+        repo.archive_card(conn, card1)
+    with pytest.raises(ValueError, match="已归档"):
+        undo_confirm_draft(conn, draft1)
+    assert repo.get_card(conn, card1).status == "archived"
+
+    # 班级过滤：其他班级没有可撤销记录
+    other_class = None
+    with conn:
+        other_class = repo.create_class(conn, "另一个班")
+    with pytest.raises(ValueError, match="没有可撤销"):
+        undo_last_confirm(conn, class_id=other_class)
+    assert repo.get_draft(conn, draft2).status is DraftStatus.CONFIRMED

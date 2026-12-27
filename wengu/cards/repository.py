@@ -33,6 +33,13 @@ _SCOPE_COMMON = "common"
 _SCOPE_PERSONAL = "personal"
 
 
+class _Unset:
+    """哨兵类型：区分“未传参”与显式传 None（改为班级共性）。"""
+
+
+_UNSET = _Unset()
+
+
 # ---------------------------------------------------------------------------
 # 班级与学生
 # ---------------------------------------------------------------------------
@@ -130,6 +137,7 @@ def _card_from_row_and_points(row: sqlite3.Row, points: tuple[CardKnowledgePoint
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         knowledge_points=points,
+        source_draft_id=int(row["source_draft_id"]) if row["source_draft_id"] is not None else None,
     )
 
 
@@ -254,11 +262,19 @@ def update_card(
     cause: str | Cause | None = None,
     difficulty: int | None = None,
     knowledge_point_ids: Sequence[int] | None = None,
+    student_id: int | None | _Unset = _UNSET,
 ) -> None:
-    """修改卡片内容字段（不影响调度状态）。不提交事务。"""
-    get_card(conn, card_id)
+    """修改卡片内容字段（不影响调度状态）。student_id 传 None 改为班级共性；不传表示不变。不提交事务。"""
+    card = get_card(conn, card_id)
     fields: list[str] = []
     params: list[object] = []
+    if student_id is not _UNSET:
+        if student_id is not None:
+            student = get_student(conn, int(student_id))
+            if student.class_id != card.class_id:
+                raise ValueError("所选学生不属于该班级")
+        fields.append("student_id = ?")
+        params.append(int(student_id) if student_id is not None else None)
     if stem is not None:
         stem = stem.strip()
         if not stem:
@@ -484,6 +500,18 @@ def count_drafts(conn, status: str | DraftStatus = DraftStatus.PENDING) -> int:
         (status.value if isinstance(status, DraftStatus) else str(status),),
     ).fetchone()
     return int(row["c"])
+
+
+def get_last_confirmed_draft(conn, class_id: int | None = None) -> Draft | None:
+    """最近一次“确认入库”的草稿（按确认时间倒序；同秒按 id 倒序）。供“撤销上次确认”使用。"""
+    sql = _DRAFT_SELECT + " WHERE d.status = 'confirmed' AND d.confirmed_card_id IS NOT NULL"
+    params: list[object] = []
+    if class_id is not None:
+        sql += " AND b.class_id = ?"
+        params.append(int(class_id))
+    sql += " ORDER BY COALESCE(d.reviewed_at, '') DESC, d.id DESC LIMIT 1"
+    row = conn.execute(sql, params).fetchone()
+    return _draft_from_row(row) if row is not None else None
 
 
 # ---------------------------------------------------------------------------

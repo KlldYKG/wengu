@@ -6,7 +6,10 @@ API 一览（全部返回 JSON，错误为 {"error": "..."}）：
   GET  /api/drafts/{id}/image       切题后的题块 PNG
   POST /api/drafts/{id}/confirm     人工校对确认 → 创建错题卡片
   POST /api/drafts/{id}/reject      忽略草稿
+  POST /api/drafts/{id}/undo        撤销该草稿的确认（恢复待校对并删除未使用的卡片）
+  POST /api/drafts/undo-last        撤销最近一次确认
   GET  /api/cards?class_id=&scope=&student_id=   卡片 + 调度摘要
+  POST /api/cards/{id}/update       修改卡片内容、知识点或归属
   GET  /api/queue?class_id=&as_of=  到期队列（只读）
   GET  /api/papers?class_id=        已生成试卷记录
   POST /api/reviews/batch           批量录入“答对/答错”
@@ -28,13 +31,15 @@ from urllib.parse import parse_qs, urlsplit
 from ..cards.repository import (
     count_drafts,
     get_draft,
+    get_last_confirmed_draft,
     list_cards_with_schedule,
     list_classes,
     list_drafts,
     list_papers,
     list_students,
+    update_card,
 )
-from ..cards.service import confirm_draft, reject_draft
+from ..cards.service import confirm_draft, reject_draft, undo_confirm_draft, undo_last_confirm
 from ..cards.tags import list_knowledge_points
 from ..config import Settings
 from ..db import connect, init_db, today_iso
@@ -60,6 +65,8 @@ _STATIC_ROUTES: dict[str, tuple[str, str]] = {
 _DRAFT_IMAGE_RE = re.compile(r"^/api/drafts/(\d+)/image$")
 _DRAFT_CONFIRM_RE = re.compile(r"^/api/drafts/(\d+)/confirm$")
 _DRAFT_REJECT_RE = re.compile(r"^/api/drafts/(\d+)/reject$")
+_DRAFT_UNDO_RE = re.compile(r"^/api/drafts/(\d+)/undo$")
+_CARD_UPDATE_RE = re.compile(r"^/api/cards/(\d+)/update$")
 
 
 class HTTPRequestError(Exception):
@@ -355,6 +362,12 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
         ]
         active_cards = conn.execute("SELECT COUNT(*) AS c FROM cards WHERE status = 'active'").fetchone()["c"]
         paper_count = conn.execute("SELECT COUNT(*) AS c FROM papers").fetchone()["c"]
+        last = get_last_confirmed_draft(conn)
+        last_confirmed = (
+            {"draft_id": last.id, "card_id": int(last.confirmed_card_id)}
+            if last is not None and last.confirmed_card_id is not None
+            else None
+        )
         return {
             "classes": classes,
             "knowledge_points": points,
@@ -363,6 +376,7 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
                 "pending_drafts": count_drafts(conn, DraftStatus.PENDING),
                 "active_cards": int(active_cards),
                 "papers": int(paper_count),
+                "last_confirmed": last_confirmed,
             },
         }
 
@@ -380,6 +394,8 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
             raise FileNotFoundError("接口不存在")
         confirm_match = _DRAFT_CONFIRM_RE.match(path)
         reject_match = _DRAFT_REJECT_RE.match(path)
+        undo_match = _DRAFT_UNDO_RE.match(path)
+        update_match = _CARD_UPDATE_RE.match(path)
         body = self._read_json()
         conn = self._open_db()
         try:
@@ -393,6 +409,38 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
                     200,
                     {"ok": True, "draft_id": draft_id, "pending_remaining": count_drafts(conn, DraftStatus.PENDING)},
                 )
+            elif undo_match:
+                draft_id = int(undo_match.group(1))
+                card_id = undo_confirm_draft(conn, draft_id)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "draft_id": draft_id,
+                        "card_id": card_id,
+                        "pending_remaining": count_drafts(conn, DraftStatus.PENDING),
+                    },
+                )
+            elif path == "/api/drafts/undo-last":
+                raw_class = body.get("class_id")
+                class_id = None
+                if raw_class not in (None, ""):
+                    try:
+                        class_id = int(raw_class)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("class_id 必须是整数或 null") from exc
+                draft_id, card_id = undo_last_confirm(conn, class_id=class_id)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "draft_id": draft_id,
+                        "card_id": card_id,
+                        "pending_remaining": count_drafts(conn, DraftStatus.PENDING),
+                    },
+                )
+            elif update_match:
+                self._post_card_update(conn, int(update_match.group(1)), body)
             elif path == "/api/reviews/batch":
                 self._post_reviews_batch(conn, body)
             else:
@@ -456,6 +504,54 @@ class WenGuRequestHandler(BaseHTTPRequestHandler):
                 "pending_remaining": count_drafts(conn, DraftStatus.PENDING),
             },
         )
+
+    def _post_card_update(self, conn, card_id: int, body: dict) -> None:
+        changes: dict[str, object] = {}
+        if "stem" in body:
+            if not isinstance(body["stem"], str):
+                raise ValueError("stem 必须是字符串")
+            changes["stem"] = body["stem"]
+        for field in ("answer", "analysis"):
+            if field in body:
+                if not isinstance(body[field], str):
+                    raise ValueError(f"{field} 必须是字符串")
+                changes[field] = body[field]
+        if "cause" in body:
+            if not body["cause"]:
+                raise ValueError("请选择错因 cause")
+            changes["cause"] = body["cause"]
+        if "difficulty" in body:
+            try:
+                changes["difficulty"] = int(body["difficulty"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("difficulty 必须是 1~5 的整数") from exc
+        if "knowledge_point_ids" in body:
+            raw_point_ids = body["knowledge_point_ids"]
+            if raw_point_ids is None:
+                raw_point_ids = []
+            if not isinstance(raw_point_ids, list):
+                raise ValueError("knowledge_point_ids 必须是数组")
+            point_ids: list[int] = []
+            for raw in raw_point_ids:
+                try:
+                    point_ids.append(int(raw))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("knowledge_point_ids 只能包含整数") from exc
+            changes["knowledge_point_ids"] = point_ids
+        if "student_id" in body:
+            raw_student = body["student_id"]
+            if raw_student in (None, ""):
+                changes["student_id"] = None
+            else:
+                try:
+                    changes["student_id"] = int(raw_student)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("student_id 必须是整数或 null") from exc
+        if not changes:
+            raise ValueError("没有可更新的字段")
+        with conn:
+            update_card(conn, card_id, **changes)
+        self._send_json(200, {"ok": True, "card_id": card_id})
 
     def _post_reviews_batch(self, conn, body: dict) -> None:
         reviewed_on = body.get("reviewed_on")
