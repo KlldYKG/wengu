@@ -123,6 +123,9 @@ def backup_database(
         try:
             source.backup(dest)
             dest.commit()
+            # 备份文件规范化为单文件（DELETE 日志模式），避免 WAL 标志导致移动/只读打开时依赖 -wal/-shm
+            dest.execute("PRAGMA journal_mode = DELETE")
+            dest.commit()
             integrity = _integrity(dest)
             if integrity != "ok":
                 raise ValueError(f"备份完整性校验失败：{integrity}")
@@ -193,6 +196,9 @@ def restore_database(
         dest = sqlite3.connect(str(target_path))
         try:
             source.backup(dest)
+            dest.commit()
+            # 恢复后的空闲数据库保持单文件形态；下次 connect() 会自动启用 WAL
+            dest.execute("PRAGMA journal_mode = DELETE")
             dest.commit()
             integrity = _integrity(dest)
             if integrity != "ok":

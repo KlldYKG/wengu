@@ -38,13 +38,19 @@ def normalize_iso_date(value: str | date, field_name: str = "日期") -> str:
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
-    """打开（必要时创建）数据库连接。调用方负责 close。"""
+    """打开（必要时创建）数据库连接。调用方负责 close。
+
+    启用外键约束与 WAL（Write-Ahead Logging）+ busy_timeout：本地 Web 多个标签页
+    同时读/短写时，读者不被写事务阻塞，写冲突最多等待 5 秒而非立刻报“database is locked”。
+    """
     path = Path(db_path)
     if path.parent and not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
 

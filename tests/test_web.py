@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -535,7 +535,11 @@ def test_unexpected_errors_return_generic_500_without_leaking_internals(settings
         base = server_url(server)
         status, meta, _ = _http(f"{base}/api/meta")
         assert status == 200 and meta["stats"]["active_cards"] == 0
-        Path(settings.db_path).unlink()  # 制造数据库异常：查询将触发 no such table
+        # 制造数据库异常：删除数据表（WAL 模式下不应删除仍被连接使用的数据库文件）
+        raw = sqlite3.connect(str(settings.db_path))
+        raw.execute("DROP TABLE classes")
+        raw.commit()
+        raw.close()
         status, body, headers = _http(f"{base}/api/meta")
         assert status == 500
         assert body == {"error": "服务器内部错误，请查看启动终端中的错误日志"}
